@@ -1,0 +1,28 @@
+# bloklid on the local Kurtosis devnet L2 (chain 6290). Run from ~/Documents/hopr/eez/work with
+# BLOKLI_EEZ_CHAIN_ID=6290 and BLOKLI_EEZ_START_BLOCK set; contracts come from contracts.toml.
+data_directory = "data"
+network = "eez-x"
+rpc_url = "http://127.0.0.1:52770"
+expected_block_time_ms = 1000
+# Local devnet: Kurtosis assigns the port on each start.
+max_rpc_requests_per_sec = 200
+max_block_range = 10000
+
+[database]
+type = "sqlite"
+index_path = "data/devnet-bloklid-index.db"
+logs_path = "data/devnet-bloklid-logs.db"
+max_connections = 10
+
+[indexer]
+fast_sync = true
+enable_logs_snapshot = false
+enable_curvy_indexing = false
+
+[indexer.confirmation]
+mode = "finalized"
+
+[api]
+enabled = true
+bind_address = "127.0.0.1:8080"
+playground_enabled = true
