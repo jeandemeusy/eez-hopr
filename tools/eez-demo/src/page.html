@@ -5,99 +5,212 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EEZ L2 · HOPR native channels</title>
 <style>
-:root{--bg:#0a0e17;--card:#121826;--line:#232c40;--text:#e8edf7;--dim:#8b96ad;--ok:#2fe08a;--bad:#ff4d5e;--warn:#ffc247;--accent:#5ab0ff;--redeem:#ffd54a}
+:root{
+  --bg:#0b0d11;--surface:#11141a;--raised:#171b23;--line:#1f242e;
+  --text:#e4e7ec;--muted:#858c99;--faint:#565d6a;
+  --accent:#7c93ff;--caution:#c9a25c;--ok:#3fb97f;--bad:#e5534b;
+}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,sans-serif;padding:14px 18px}
-code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-header{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
-h1{font-size:24px}
-header .sub{color:var(--dim)}
-.controls{margin-left:auto;display:flex;gap:8px;align-items:center}
-button{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
-button.on{border-color:var(--accent);background:#17314f}
-button#tamper.on{border-color:var(--bad);background:#4a1720}
-#banner{margin:10px 0;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:18px}
-#banner.ok{border-color:#1d6b47;background:#0d2419}
-#banner.bad{border-color:var(--bad);background:#3a0f17;animation:pulse 1s infinite alternate}
-#banner.warn{border-color:var(--warn);background:#33260b}
-@keyframes pulse{to{background:#5c1420}}
-#banner .small{font-size:13px;color:var(--dim);word-break:break-all}
-.tiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.tile .label{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-.tile .value{font-size:28px;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
-.tile .note{color:var(--dim);font-size:12px;min-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.green{color:var(--ok)}.red{color:var(--bad)}.amber{color:var(--warn)}
-.grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px;margin-top:10px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
-.card h2{font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;display:flex;justify-content:space-between;gap:8px}
-.card h2 span{text-transform:none;letter-spacing:0;font-weight:400}
-.stale{opacity:.4;transition:opacity .3s}
-#graph{width:100%;height:560px;display:block}
-.edge{fill:none;stroke:var(--accent);stroke-linecap:round;opacity:.65;transition:stroke-width .6s,opacity .6s}
-.edge.pending{stroke:var(--warn);stroke-dasharray:8 7;animation:march 1s linear infinite}
-.edge.flash{animation:flash 1.6s ease-out}
-@keyframes march{to{stroke-dashoffset:-15}}
-@keyframes flash{0%,35%{stroke:var(--redeem);opacity:1;filter:drop-shadow(0 0 8px var(--redeem))}}
-.label-bg{fill:var(--text);font-size:12px;paint-order:stroke;stroke:var(--card);stroke-width:4px}
-.node circle{fill:#1b2740;stroke:var(--accent);stroke-width:2}
-.node text{fill:var(--text);text-anchor:middle}
-.node .n{font-size:15px;font-weight:650}
-.node .a{font-size:11px;fill:var(--dim)}
-#feed{list-style:none;height:560px;overflow:hidden}
-#feed li,#actions li{display:flex;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
-#feed li.new{animation:in .8s ease-out}
-@keyframes in{from{background:#24456e;transform:translateX(12px)}}
-.blk{color:var(--dim);min-width:58px;font-variant-numeric:tabular-nums}
-.redeem{color:var(--redeem)}.open{color:var(--ok)}.closed,.closure{color:var(--warn)}.announce{color:var(--accent)}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{color:var(--dim);text-align:left;font-weight:500}
-td,th{padding:3px 8px 3px 0;border-bottom:1px solid var(--line);white-space:nowrap}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-#actions{list-style:none;font-size:13px}
-.scroll{overflow-x:auto}
-footer{color:var(--dim);font-size:13px;margin-top:10px}
-@media(max-width:1300px){.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}.grid{grid-template-columns:minmax(0,1fr)}}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;overflow-x:hidden}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.label{color:var(--muted);font-size:11px;font-weight:500;text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+
+header{display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;border-bottom:1px solid var(--line);flex:none}
+h1{font-size:15px;font-weight:600;white-space:nowrap}
+.chain{color:var(--muted);white-space:nowrap}
+.spacer{flex:1}
+.segmented{display:flex;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:2px}
+.segmented button{border:0;background:none;color:var(--muted);font:inherit;padding:4px 12px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.segmented button.on{background:var(--raised);color:var(--text)}
+#pill{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:15px;background:var(--surface);border:1px solid var(--line);white-space:nowrap}
+#pill i{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+#pill.ok i{background:var(--ok)}
+#pill.bad{border-color:var(--bad);color:var(--bad)}
+#pill.bad i{background:var(--bad)}
+#pill.warn i{background:var(--caution)}
+.toggle{position:relative;display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--muted);font:inherit;cursor:pointer}
+.toggle .track{width:28px;height:16px;border-radius:8px;background:var(--line);position:relative;transition:background .2s}
+.toggle .track::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--muted);transition:transform .2s}
+.toggle.on{color:var(--bad)}
+.toggle.on .track{background:var(--bad)}
+.toggle.on .track::after{transform:translateX(12px);background:#fff}
+.tip{position:absolute;right:0;top:30px;z-index:5;width:240px;padding:8px 12px;border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--text);text-align:left;font-size:12px;opacity:0;pointer-events:none;transition:opacity .15s}
+.toggle:hover .tip,.toggle:focus-visible .tip{opacity:1}
+
+#status{height:32px;line-height:32px;padding:0 24px;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+#status.bad{color:var(--bad)}
+#status.warn{color:var(--caution)}
+
+main{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;padding:0 24px 16px}
+.kpis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--surface);border-radius:8px;flex:none}
+.kpi{padding:12px 16px;border-left:1px solid var(--line);min-width:0}
+.kpi:first-child{border-left:0}
+.kpi .value{font-size:22px;font-weight:500;line-height:1.4;white-space:nowrap}
+.kpi .sub{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
+
+.grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
+.column{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0}
+.panel{background:var(--surface);border-radius:8px;display:flex;flex-direction:column;min-height:0;min-width:0}
+.panel>.head{display:flex;align-items:center;justify-content:space-between;gap:16px;height:40px;padding:0 16px;border-bottom:1px solid var(--line);flex:none}
+.hint{color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.legend{display:flex;gap:16px;color:var(--muted);font-size:11px;white-space:nowrap}
+.legend b{display:inline-block;width:16px;height:2px;margin-right:6px;vertical-align:middle;background:var(--accent)}
+.legend b.closing{background:repeating-linear-gradient(90deg,var(--caution) 0 4px,transparent 4px 7px)}
+.legend b.redeem{height:4px;width:8px;border-radius:2px;background:#fff}
+#graphPanel{flex:1}
+#graphBox{flex:1;min-height:0;position:relative}
+#graph{position:absolute;inset:0;width:100%;height:100%}
+.edge{fill:none;stroke:var(--accent);stroke-linecap:round;stroke-opacity:.38;transition:stroke-width .6s,stroke-opacity .2s}
+.edge.pending{stroke:var(--caution);stroke-dasharray:4 6;stroke-opacity:.8}
+.arrow{fill:var(--accent);opacity:.7;transition:opacity .2s}
+.arrow.pending{fill:var(--caution)}
+.pulse{fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;pointer-events:none}
+.hit{fill:none;stroke:transparent;stroke-width:10}
+svg.focus .edge:not(.lit){stroke-opacity:.08}
+svg.focus .arrow:not(.lit){opacity:.1}
+.edge.lit{stroke-opacity:.95}
+.amount{font-size:11px;fill:var(--text);text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;display:none;pointer-events:none}
+.amount.lit{display:block}
+.node{cursor:default}
+.node circle{fill:var(--raised);stroke:#343b4a;stroke-width:1}
+.node:hover circle{stroke:var(--accent)}
+.node text{text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+.node .initial{fill:var(--text);font-size:13px;font-weight:600;stroke:none}
+.node .name{fill:var(--text);font-size:12px;font-weight:500}
+.node .id{fill:var(--muted);font-size:10px}
+
+#nodesPanel{flex:none;max-height:40%}
+.scroll{overflow-y:auto;min-height:0}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{position:sticky;top:0;background:var(--surface);color:var(--faint);font-weight:500;font-size:11px;text-align:left}
+th,td{padding:0 8px;height:24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--line)}
+tbody tr:last-child td{border-bottom:0}
+th:first-child,td:first-child{padding-left:16px}
+th:last-child,td:last-child{padding-right:16px;text-align:right}
+.muted{color:var(--muted)}
+.copy{cursor:pointer;color:var(--muted)}
+.copy:hover{color:var(--accent)}
+
+#side{flex:1}
+.tabs{display:flex;gap:16px;height:100%}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;border-top:2px solid transparent;cursor:pointer;font-family:inherit}
+.tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+.list{list-style:none;flex:1;min-height:0;overflow-y:auto}
+.list li{display:grid;grid-template-columns:8px 56px 56px minmax(0,1fr);gap:12px;align-items:center;height:28px;padding:0 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+.list li.empty{display:block;color:var(--muted);line-height:28px}
+.list .dot{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.list .open .dot{background:#a9b6e8}
+.list .fund .dot{background:#66709a}
+.list .redeem .dot{background:var(--accent)}
+.list .closure .dot,.list .closed .dot{background:var(--caution)}
+.list .time,.list .block{color:var(--faint);font-size:12px}
+.list .text{overflow:hidden;text-overflow:ellipsis}
+.list li.new{animation:in 1.2s ease-out}
+@keyframes in{from{background:#222941}}
+#actions li{grid-template-columns:8px 56px minmax(0,1fr) 88px}
+#actions .block{display:none}
+[hidden]{display:none!important}
+.stale{opacity:.45}
+
+@media(max-width:1600px){
+  main,header,#status{padding-left:16px;padding-right:16px}
+  .kpi{padding:8px 12px}.kpi .value{font-size:20px}
+  .legend .wide{display:none}
+}
+@media(max-width:1200px){.chain{display:none}}
+@media(max-width:1100px){
+  body{display:block}
+  header{flex-wrap:wrap;height:auto;padding-top:8px;padding-bottom:8px}
+  .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .grid{grid-template-columns:minmax(0,1fr)}
+  #graphPanel{height:480px;flex:none}
+  #side{height:480px}
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>EEZ L2 · HOPR native channels · no indexer</h1>
-  <span class="sub" id="chain">connecting…</span>
-  <div class="controls">
-    <span class="sub">read state at</span>
-    <button data-tier="latest">latest</button>
-    <button data-tier="safe">safe</button>
+  <h1>EEZ L2 · HOPR native channels</h1>
+  <span class="chain" id="chain">no indexer</span>
+  <span class="spacer"></span>
+  <div id="pill" role="status"><i></i><span id="pillText">Waiting for a verified block</span></div>
+  <div class="segmented" title="Block the state is read at">
+    <button data-tier="latest">Latest</button>
+    <button data-tier="safe">Safe</button>
     <button data-tier="l1">L1-committed</button>
-    <button id="tamper" title="Flip one byte of one storage proof value before verification">Tamper: off</button>
   </div>
+  <button class="toggle" id="tamper" role="switch" aria-checked="false">
+    <span class="track"></span><span>Tamper</span>
+    <span class="tip">Corrupt one storage proof before verification to show that the check is real</span>
+  </button>
 </header>
-<div id="banner">waiting for the first verified block…</div>
-<div class="tiles">
-  <div class="tile"><div class="label">L2 head</div><div class="value" id="head">–</div><div class="note">as the node reports</div></div>
-  <div class="tile"><div class="label">Settled head (safe)</div><div class="value" id="safe">–</div><div class="note" id="safeNote">as the node reports</div></div>
-  <div class="tile"><div class="label">L1 commitment</div><div class="value" id="commit">–</div><div class="note mono" id="commitNote"></div></div>
-  <div class="tile"><div class="label">Proof signer window</div><div class="value" id="signer">–</div><div class="note" id="signerNote"></div></div>
-  <div class="tile"><div class="label">Verified this refresh</div><div class="value" id="values">–</div><div class="note" id="valuesNote"></div></div>
-  <div class="tile state"><div class="label">Open channels</div><div class="value" id="open">–</div><div class="note" id="openNote"></div></div>
-  <div class="tile state"><div class="label">HOPR in channels</div><div class="value" id="locked">–</div><div class="note" id="lockedNote"></div></div>
-  <div class="tile"><div class="label">Tickets redeemed</div><div class="value redeem" id="redeemed">–</div><div class="note">from event logs since start</div></div>
-</div>
-<div class="grid">
-  <div class="card state"><h2>Payment channels <span>thickness: balance · dashed: closing · gold flash: ticket redeemed</span></h2><svg id="graph" viewBox="0 0 900 560"></svg></div>
-  <div class="card"><h2>Live events <span>from logs, a hint and not proven</span></h2><ul id="feed"></ul></div>
-  <div class="card state scroll"><h2>Nodes <span>verified</span></h2><table><thead><tr><th>key id</th><th>node</th><th>address</th><th>packet key</th><th>multiaddress</th><th class="num">HOPR</th></tr></thead><tbody id="nodes"></tbody></table></div>
-  <div class="card"><h2>Traffic generator <span>transactions sent</span></h2><ul id="actions"></ul></div>
-</div>
-<footer id="footer"></footer>
+<div id="status">Connecting…</div>
+<main>
+  <section class="kpis">
+    <div class="kpi"><div class="label">L2 head</div><div class="value" id="head">–</div><div class="sub">as the node reports</div></div>
+    <div class="kpi"><div class="label">Settled on L1</div><div class="value" id="safe">–</div><div class="sub" id="safeSub"></div></div>
+    <div class="kpi"><div class="label">L1 commitment</div><div class="value" id="commit">–</div><div class="sub" id="commitSub"></div></div>
+    <div class="kpi"><div class="label">Proof signer</div><div class="value" id="signer">–</div><div class="sub" id="signerSub"></div></div>
+    <div class="kpi state"><div class="label">Open channels</div><div class="value" id="open">–</div><div class="sub" id="openSub"></div></div>
+    <div class="kpi state"><div class="label">HOPR in channels</div><div class="value" id="locked">–</div><div class="sub" id="lockedSub"></div></div>
+    <div class="kpi"><div class="label">Tickets redeemed</div><div class="value" id="redeemed">–</div><div class="sub">from logs since start</div></div>
+  </section>
+  <div class="grid">
+    <div class="column">
+      <section class="panel state" id="graphPanel">
+        <div class="head"><span class="label">Payment channels</span>
+          <span class="legend"><span><b></b>open<span class="wide">, width is balance</span></span><span><b class="closing"></b>closing</span><span><b class="redeem"></b>ticket redeemed</span><span>hover for balances</span></span>
+        </div>
+        <div id="graphBox"><svg id="graph"></svg></div>
+      </section>
+      <section class="panel state" id="nodesPanel">
+        <div class="head"><span class="label">Nodes</span><span class="hint">click an address or key to copy</span></div>
+        <div class="scroll"><table>
+          <colgroup><col style="width:56px"><col style="width:14%"><col style="width:19%"><col style="width:19%"><col><col style="width:18%"></colgroup>
+          <thead><tr><th>ID</th><th>Node</th><th>Address</th><th>Packet key</th><th>Multiaddress</th><th>HOPR</th></tr></thead>
+          <tbody id="nodes"></tbody>
+        </table></div>
+      </section>
+    </div>
+    <section class="panel" id="side">
+      <div class="head">
+        <div class="tabs">
+          <button class="label on" data-tab="feed">Events</button>
+          <button class="label" data-tab="actions">Generator transactions</button>
+        </div>
+        <span class="hint" id="sideHint">from logs, not proven</span>
+      </div>
+      <ul class="list" id="feed"></ul>
+      <ul class="list" id="actions" hidden></ul>
+    </section>
+  </div>
+</main>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const short = h => h.slice(0, 6) + "…" + h.slice(-4);
-const edges = new Map(), dots = new Map(), seen = new Set();
-let first = true;
+const num = (n, digits = 2) => Number(n).toLocaleString("en-US", {maximumFractionDigits: digits});
+const ago = at => {
+  if (!at) return "";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - at));
+  return s < 60 ? s + "s ago" : s < 3600 ? Math.floor(s / 60) + "m ago" : Math.floor(s / 3600) + "h ago";
+};
+const behind = n => n <= 0 ? "up to date" : `${n} block${n === 1 ? "" : "s"} behind`;
+const edges = new Map(), dots = new Map(), seen = new Set(), rendered = {};
+let primed = false, verified = null, hover = null;
+
+function put(id, html) {
+  if (rendered[id] === html) return;
+  rendered[id] = html;
+  const e = $(id), top = e.scrollTop, height = e.scrollHeight;
+  e.innerHTML = html;
+  // A list that was scrolled stays on the same rows.
+  if (top > 0) e.scrollTop = top + e.scrollHeight - height;
+}
 
 function el(tag, attrs, parent) {
   const e = document.createElementNS(SVG, tag);
@@ -105,26 +218,41 @@ function el(tag, attrs, parent) {
   if (parent) parent.appendChild(e);
   return e;
 }
-const layer = {edges: el("g", {}, $("graph")), labels: el("g", {}, $("graph")), nodes: el("g", {}, $("graph"))};
-const defs = el("defs", {}, $("graph"));
-const marker = el("marker", {id:"tip", viewBox:"0 0 10 10", refX:"8", refY:"5", markerWidth:"11", markerHeight:"11", markerUnits:"userSpaceOnUse", orient:"auto"}, defs);
-el("path", {d:"M0,0 L10,5 L0,10 z", fill:"#9fd0ff"}, marker);
+const svg = $("graph");
+const layer = {edges: el("g", {}, svg), nodes: el("g", {}, svg), labels: el("g", {}, svg)};
 
-function drawGraph(v) {
+function focus() {
+  svg.classList.toggle("focus", hover !== null);
+  for (const e of edges.values()) {
+    const lit = hover !== null && (hover === e.id || hover === e.source || hover === e.destination);
+    for (const part of [e.path, e.arrow, e.amount]) part.classList.toggle("lit", lit);
+  }
+}
+
+function drawGraph() {
+  if (!verified) return;
+  const v = verified, w = $("graphBox").clientWidth, h = $("graphBox").clientHeight;
+  if (!w || !h) return;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   const n = v.nodes.length, pos = new Map();
+  const R = 18, cx = w / 2, cy = (h - 24) / 2;
+  const rx = Math.min(w / 2 - 64, (h / 2) * 1.7), ry = h / 2 - 48;
   v.nodes.forEach((node, i) => {
     const a = 2 * Math.PI * i / Math.max(n, 1) - Math.PI / 2;
-    pos.set(node.keyId, [450 + 340 * Math.cos(a), 280 + 225 * Math.sin(a)]);
+    pos.set(node.keyId, [cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
     let d = dots.get(node.keyId);
     if (!d) {
       const g = el("g", {class:"node"}, layer.nodes);
-      el("circle", {r:34}, g);
-      d = {g, name: el("text", {class:"n", y:-2}, g), addr: el("text", {class:"a", y:15}, g)};
+      el("circle", {r:R}, g);
+      d = {g, initial: el("text", {class:"initial", y:5}, g), name: el("text", {class:"name", y:R + 14}, g), id: el("text", {class:"id", y:R + 26}, g)};
+      g.onmouseenter = () => { hover = node.keyId; focus(); };
+      g.onmouseleave = () => { hover = null; focus(); };
       dots.set(node.keyId, d);
     }
     d.g.setAttribute("transform", `translate(${pos.get(node.keyId)})`);
-    d.name.textContent = node.name || "#" + node.keyId;
-    d.addr.textContent = "#" + node.keyId + " " + node.address.slice(0, 6);
+    d.initial.textContent = (node.name || "#").charAt(0).toUpperCase();
+    d.name.textContent = node.name || short(node.address);
+    d.id.textContent = "#" + node.keyId;
   });
   const max = Math.max(1, ...v.channels.map(c => c.weight));
   const live = new Set();
@@ -134,89 +262,112 @@ function drawGraph(v) {
     live.add(c.id);
     let e = edges.get(c.id);
     if (!e) {
-      e = {path: el("path", {class:"edge", "marker-end":"url(#tip)"}, layer.edges), label: el("text", {class:"label-bg", "text-anchor":"middle"}, layer.labels)};
-      el("title", {}, e.path);
+      const g = el("g", {}, layer.edges);
+      e = {id: c.id, source: c.source, destination: c.destination, g, path: el("path", {class:"edge"}, g), arrow: el("path", {class:"arrow", d:"M-7,-3.5 L0,0 L-7,3.5 z"}, g), hit: el("path", {class:"hit"}, g), amount: el("text", {class:"amount"}, layer.labels)};
+      e.title = el("title", {}, e.hit);
+      e.hit.onmouseenter = () => { hover = c.id; focus(); };
+      e.hit.onmouseleave = () => { hover = null; focus(); };
       edges.set(c.id, e);
     }
     // Curved to the right of the direction, so both directions of a pair stay apart.
-    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
-    const mx = (a[0] + b[0]) / 2 - dy / len * 45, my = (a[1] + b[1]) / 2 + dx / len * 45;
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, bend = Math.min(36, len * .1);
+    const mx = (a[0] + b[0]) / 2 - dy / len * bend, my = (a[1] + b[1]) / 2 + dx / len * bend;
     const trim = (p, r) => { const x = mx - p[0], y = my - p[1], l = Math.hypot(x, y) || 1; return [p[0] + x / l * r, p[1] + y / l * r]; };
-    e.path.setAttribute("d", `M${trim(a, 36)} Q${mx},${my} ${trim(b, 40)}`);
-    e.path.style.strokeWidth = 1.5 + 9 * Math.sqrt(c.weight / max);
-    e.path.classList.toggle("pending", c.status === "pendingToClose");
-    e.path.firstChild.textContent = `${c.balance} HOPR · next ticket ${c.ticketIndex} · epoch ${c.epoch} · ${c.status}`;
-    // Nearer to the source, so labels of crossing channels do not pile up in the middle.
-    const t = .34, u = 1 - t;
-    e.label.setAttribute("x", u * u * a[0] + 2 * u * t * mx + t * t * b[0]);
-    e.label.setAttribute("y", u * u * a[1] + 2 * u * t * my + t * t * b[1]);
-    e.label.textContent = c.balance;
+    const from = trim(a, R + 2), to = trim(b, R + 4);
+    const d = `M${from} Q${mx},${my} ${to}`;
+    e.path.setAttribute("d", d);
+    e.hit.setAttribute("d", d);
+    e.arrow.setAttribute("transform", `translate(${to}) rotate(${Math.atan2(to[1] - my, to[0] - mx) * 180 / Math.PI})`);
+    e.path.style.strokeWidth = 1 + 3 * Math.sqrt(c.weight / max);
+    const pending = c.status === "pendingToClose";
+    e.path.classList.toggle("pending", pending);
+    e.arrow.classList.toggle("pending", pending);
+    e.title.textContent = `${num(c.balance)} HOPR · next ticket ${c.ticketIndex} · epoch ${c.epoch} · ${pending ? "closing" : "open"}`;
+    // Nearer to the source, so the labels of a hovered node fan out.
+    const t = .62, u = 1 - t;
+    e.amount.setAttribute("x", u * u * from[0] + 2 * u * t * mx + t * t * to[0]);
+    e.amount.setAttribute("y", u * u * from[1] + 2 * u * t * my + t * t * to[1] + 4);
+    e.amount.textContent = num(c.balance, 1);
   }
-  for (const [id, e] of edges) if (!live.has(id)) { e.path.remove(); e.label.remove(); edges.delete(id); }
+  for (const [id, e] of edges) if (!live.has(id)) { e.g.remove(); e.amount.remove(); edges.delete(id); }
+  focus();
+}
+new ResizeObserver(drawGraph).observe($("graphBox"));
+
+/// Runs a short bright segment from the source to the destination.
+function pulse(e) {
+  const length = e.path.getTotalLength(), dash = 24;
+  const p = el("path", {class:"pulse", d:e.path.getAttribute("d"), "stroke-dasharray":`${dash} ${length + dash}`}, e.g);
+  p.animate([{strokeDashoffset: dash}, {strokeDashoffset: -length}], {duration: 1100, easing: "ease-in-out"}).onfinish = () => p.remove();
 }
 
 function drawFeed(items) {
-  const fresh = items.filter(i => !seen.has(i.tx + i.text));
-  $("feed").innerHTML = items.map(i => `<li class="${!first && fresh.includes(i) ? "new" : ""}"><span class="blk">#${i.block}</span><span class="${esc(i.kind)}">${esc(i.text)}</span></li>`).join("");
+  const key = i => i.tx + i.text;
+  const fresh = new Set(primed ? items.filter(i => !seen.has(key(i))) : []);
+  put("feed", items.map(i => `<li class="${esc(i.kind)}${fresh.has(i) ? " new" : ""}" title="${esc(i.text)}"><span class="dot"></span><span class="time" data-at="${Number(i.at) || 0}"></span><span class="block">${i.block}</span><span class="text">${esc(i.text)}</span></li>`).join("") || `<li class="empty">no events yet</li>`);
+  for (const i of items) seen.add(key(i));
   for (const i of fresh) {
-    seen.add(i.tx + i.text);
-    const e = !first && i.kind === "redeem" && edges.get(i.channel);
-    if (e) { e.path.classList.remove("flash"); void e.path.getBoundingClientRect(); e.path.classList.add("flash"); }
+    const e = i.kind === "redeem" && edges.get(i.channel);
+    if (e) pulse(e);
   }
-  if (items.length) first = false;
+  if (items.length) primed = true;
 }
 
-let lastFeed = "";
+const copy = v => `<span class="mono copy" data-copy="${v}" title="${v}">${short(v)}</span>`;
+
 function render(s) {
-  const v = s.verified, tierName = {latest:"latest", safe:"safe", l1:"L1-committed"};
-  $("chain").textContent = `chain id ${s.chainId || "?"}`;
+  const v = s.verified, tiers = {latest:"latest", safe:"safe", l1:"L1-committed"};
+  $("chain").textContent = `chain ${s.chainId || "?"} · no indexer`;
   $("head").textContent = s.l2Head ?? "–";
-  $("safe").textContent = s.l2Safe ?? "–";
-  $("safe").className = "value" + (s.l2Safe === 0 ? " amber" : "");
-  $("safeNote").textContent = s.l2Safe === 0 ? "nothing settled on L1 yet" : "as the node reports";
+  $("safe").textContent = s.l2Safe || "–";
+  $("safeSub").textContent = s.l2Safe === null ? "" : s.l2Safe === 0 ? "nothing settled yet" : behind(s.l2Head - s.l2Safe);
   const c = s.commitment;
-  $("commit").textContent = !c ? "–" : c.block === null ? "pending" : "✓ #" + c.block;
-  $("commit").className = "value " + (!c || c.block === null ? "amber" : "green");
-  $("commitNote").textContent = s.l1Error ? "L1 unreachable" : c ? `${short(c.hash)} · L1 block ${s.l1Head}` : "";
-  $("commitNote").title = c ? "L2 block hash committed on L1: " + c.hash : "";
-  $("signer").textContent = s.signer ? `${s.signer.fromBlock}–${s.signer.toBlock}` : "–";
-  $("signerNote").textContent = s.signer && s.l2Head !== null ? `signed, ${Math.max(0, s.l2Head - s.signer.toBlock)} blocks behind head` : "no signer log";
-  $("redeemed").textContent = s.redeemed;
+  $("commit").textContent = !c ? "–" : c.block === null ? "pending" : c.block;
+  $("commitSub").textContent = s.l1Error ? "L1 unreachable" : c ? short(c.hash) : "";
+  $("commitSub").title = c ? `L2 block hash committed on L1 (L1 block ${s.l1Head}): ${c.hash}` : "";
+  $("signer").textContent = s.signer ? s.signer.toBlock : "–";
+  $("signerSub").textContent = s.signer ? `signed ${s.signer.fromBlock}–${s.signer.toBlock}` : "no signer log";
+  $("redeemed").textContent = num(s.redeemed);
   document.querySelectorAll("[data-tier]").forEach(b => b.classList.toggle("on", b.dataset.tier === s.tier));
   $("tamper").classList.toggle("on", s.tamper);
-  $("tamper").textContent = "Tamper: " + (s.tamper ? "ON" : "off");
+  $("tamper").setAttribute("aria-checked", s.tamper);
 
   const age = (Date.now() - s.refreshedAt) / 1000;
   const stale = Boolean(s.error) || !v || age > 6;
-  const banner = $("banner");
-  document.querySelectorAll(".state").forEach(e => e.classList.toggle("stale", stale));
+  document.querySelectorAll(".state").forEach(e => e.classList.toggle("stale", stale && Boolean(v)));
+  const pill = $("pill"), status = $("status");
   if (s.proofFailed) {
-    banner.className = "bad";
-    banner.innerHTML = `✗ <b>${esc(s.error)}</b><div class="small">The answer was rejected. The values below are the last ones that verified${v ? ", block " + v.block : ""}.</div>`;
+    pill.className = status.className = "bad";
+    $("pillText").textContent = "Verification failed";
+    // Slots and addresses are shortened here, the tooltip has them in full.
+    status.textContent = `${v ? `Rejected. Showing the last verified block ${v.block}. ` : "Rejected. "}${s.error.replace(/0x[0-9a-fA-F]{40,}/g, short)}`;
   } else if (stale) {
-    banner.className = "warn";
-    banner.innerHTML = `● stale${v ? ", showing block " + v.block : ""}<div class="small">${esc(s.error || "no fresh data, retrying")}</div>`;
+    pill.className = status.className = "warn";
+    $("pillText").textContent = v ? `Stale · block ${v.block}` : "Not verified yet";
+    status.textContent = s.error || "No fresh data, retrying";
   } else {
-    banner.className = "ok";
-    const fallback = v.tier !== s.tier ? ` <span class="amber">(no ${tierName[s.tier]} block yet, showing latest)</span>` : "";
-    banner.innerHTML = `<span class="green">✓</span> every state value on this page was verified against Merkle proofs of the L2 state root of block <b>${v.block}</b> · tier <b>${tierName[v.tier]}</b>${fallback}<div class="small mono">block ${v.hash} · state root ${v.stateRoot} · trusted hash from ${v.tier === "l1" ? "the L1 registry" : "the L2 node's own header"}</div>`;
+    pill.className = "ok";
+    status.className = "";
+    $("pillText").textContent = `Verified · block ${v.block} · ${v.stats.storageProofs} proofs · ${Math.max(1, Math.round(v.stats.verifyMicros / 1000))} ms`;
+    const fallback = v.tier !== s.tier ? ` (no ${tiers[s.tier]} block yet)` : "";
+    status.innerHTML = `${v.stats.values} state values on this page verified against Merkle proofs of the ${tiers[v.tier]} block${fallback} · hash ${copy(v.hash)} · state root ${copy(v.stateRoot)} · hash trusted from ${v.tier === "l1" ? "the L1 registry" : "the L2 node's header"}`;
   }
-  $("values").innerHTML = !v ? "–" : stale ? `<span class="red">✗</span>` : `<span class="green">✓</span> ${v.stats.values}`;
-  $("valuesNote").textContent = v && !stale ? `values · ${v.stats.storageProofs} storage proofs · ${(v.stats.verifyMicros / 1000).toFixed(1)} ms` : "";
-  $("valuesNote").title = v ? `${v.stats.answers} answers, ${v.stats.accountProofs} account proofs, ${v.totalMillis} ms to fetch and verify` : "";
+  status.title = s.error || status.textContent;
+  pill.title = v ? `${v.stats.values} values, ${v.stats.storageProofs} storage proofs, ${v.stats.accountProofs} account proofs. Fetched and verified in ${v.totalMillis} ms.` : "";
 
   if (v) {
     $("open").textContent = v.openChannels;
-    $("openNote").textContent = `${v.pendingChannels} closing · ${v.channels.length} ever opened`;
-    $("locked").textContent = Math.round(Number(v.locked) * 10) / 10;
-    $("lockedNote").textContent = v.escrowMatches ? "= contract's token balance ✓" : `contract holds ${v.escrow}`;
-    drawGraph(v);
-    $("nodes").innerHTML = v.nodes.map(n => `<tr><td>#${n.keyId}</td><td>${esc(n.name)}</td><td class="mono" title="${n.address}">${short(n.address)}</td><td class="mono" title="${n.packetKey}">${short(n.packetKey)}</td><td class="mono">${esc(n.multiaddr ?? "none")}</td><td class="num">${n.balance}</td></tr>`).join("");
-    $("footer").textContent = `Native token supply ${v.totalSupply} HOPR (verified). Not proven: which block is the head, event logs, L1 reads and the proof signer log.`;
+    $("openSub").textContent = `${v.pendingChannels} closing · ${v.channels.length} ever`;
+    $("locked").textContent = num(v.locked, 1);
+    $("lockedSub").textContent = v.escrowMatches ? "matches contract balance" : `contract holds ${num(v.escrow)}`;
+    $("lockedSub").title = `Verified native token supply: ${num(v.totalSupply)} HOPR`;
+    verified = v;
+    drawGraph();
+    put("nodes", v.nodes.map(n => `<tr><td class="muted">${n.keyId}</td><td>${esc(n.name)}</td><td>${copy(n.address)}</td><td>${copy(n.packetKey)}</td><td class="mono muted" title="${esc(n.multiaddr ?? "")}">${esc(n.multiaddr ?? "none")}</td><td>${num(n.balance)}</td></tr>`).join(""));
   }
-  const feed = JSON.stringify(s.feed);
-  if (feed !== lastFeed) { lastFeed = feed; drawFeed(s.feed); }
-  $("actions").innerHTML = s.actions.map(a => `<li><span class="blk">#${a.block}</span><span class="${a.ok ? "" : "red"}">${esc(a.text)}${a.ok ? "" : " (reverted)"}</span><span class="blk mono" style="margin-left:auto" title="${esc(a.tx)}">${esc(a.tx.slice(0, 10))}</span></li>`).join("") || "<li>no traffic yet</li>";
+  drawFeed(s.feed);
+  put("actions", s.actions.map(a => `<li class="${a.ok ? "" : "closure"}" title="${esc(a.text)}"><span class="dot"></span><span class="time" data-at="${a.at}"></span><span class="block">${a.block}</span><span class="text" title="block ${a.block}: ${esc(a.text)}">${esc(a.text)}${a.ok ? "" : " (reverted)"}</span>${copy(esc(a.tx))}</li>`).join("") || `<li class="empty">no transactions yet</li>`);
+  document.querySelectorAll("[data-at]").forEach(e => e.textContent = ago(Number(e.dataset.at)));
 }
 
 async function set(change) {
@@ -224,14 +375,26 @@ async function set(change) {
 }
 document.querySelectorAll("[data-tier]").forEach(b => b.onclick = () => set({tier: b.dataset.tier}));
 $("tamper").onclick = () => set({tamper: !$("tamper").classList.contains("on")});
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-tab]").forEach(o => { o.classList.toggle("on", o === b); $(o.dataset.tab).hidden = o !== b; });
+  $("sideHint").textContent = b.dataset.tab === "feed" ? "from logs, not proven" : "sent by the demo";
+});
+document.addEventListener("click", e => {
+  const value = e.target.dataset?.copy;
+  if (!value) return;
+  navigator.clipboard.writeText(value);
+  e.target.textContent = "copied";
+  setTimeout(() => e.target.textContent = short(value), 800);
+});
 
 async function poll() {
   try {
     const r = await fetch("/api/state", {signal: AbortSignal.timeout(5000)});
     render(await r.json());
   } catch (e) {
-    $("banner").className = "warn";
-    $("banner").textContent = "● dashboard server unreachable, retrying";
+    $("pill").className = $("status").className = "warn";
+    $("pillText").textContent = "Disconnected";
+    $("status").textContent = "Dashboard server unreachable, retrying";
     document.querySelectorAll(".state").forEach(x => x.classList.add("stale"));
     console.error(e);
   }

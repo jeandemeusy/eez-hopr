@@ -1,9 +1,9 @@
 # eez-demo
 
-A live demo of an EEZ L2 rollup that runs HOPR payment channels and proof of relay as native state. There is no indexer: the dashboard reads the state from the node through `hopr_*` and checks every value against its storage proofs before showing it.
+A live demo of an EEZ L2 rollup that runs HOPR payment channels and proof of relay as native state. There is no indexer: the dashboard reads the state from the node through `hopr_*` and checks every state value against its storage proofs before showing it.
 
 - `traffic` keeps the chain busy: it funds and announces nodes (the Anvil development accounts), then opens and tops up channels, issues and redeems winning tickets built with `hopr-types` as hoprd builds them, and initiates, finalizes and reopens closures. It reads channel epochs and ticket indices from the chain, so it can be restarted at any time.
-- `serve` is the dashboard: heads, the L1 commitment, the proof signer window, a channel graph, the nodes, a live event feed and a tamper switch.
+- `serve` is the dashboard: a verification pill, heads, the L1 commitment, the proof signer window, a channel graph (hover for balances), the nodes, the events and the generator's transactions, and a tamper switch.
 
 ## Run
 
@@ -35,7 +35,7 @@ cargo run --release -- all \
 
 ## What is proven
 
-Proven, against the state root of the block named in the green banner: accounts (key id, chain key, packet key, multiaddress), every channel (parties, balance, ticket index, epoch, closure time, status), HOPR balances, the channels contract's balance, domain separators and total supply. The banner turns red if any answer fails; the page then keeps the last verified values, greyed out.
+Proven, against the state root of the block named in the status line under the header: accounts (key id, chain key, packet key, multiaddress), every channel (parties, balance, ticket index, epoch, closure time, status), HOPR balances, the channels contract's balance, domain separators and total supply. The verification pill turns red if any answer fails; the page then keeps the last verified values, greyed out.
 
 "Tamper" flips one byte of one storage proof value before verification, to show that the check is real.
 

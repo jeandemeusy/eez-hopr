@@ -30,6 +30,8 @@ pub struct Log {
     pub data: Bytes,
     pub block_number: U64,
     pub transaction_hash: B256,
+    /// Not sent by every node.
+    pub block_timestamp: Option<U64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -48,6 +50,8 @@ pub enum Kind {
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub block: u64,
+    /// Unix seconds of the block, if the node tells.
+    pub at: Option<u64>,
     pub tx: B256,
     pub kind: Kind,
     pub text: String,
@@ -117,6 +121,7 @@ impl Book {
             let mut push = |kind, channel, text| {
                 items.push(Item {
                     block: log.block_number.to(),
+                    at: log.block_timestamp.map(|t| t.to()),
                     tx: log.transaction_hash,
                     kind,
                     text,
@@ -277,6 +282,7 @@ mod tests {
             topics: data.topics().to_vec(),
             data: data.data,
             block_number: U64::from(u64::from(tx)),
+            block_timestamp: None,
             transaction_hash: keccak256([tx]),
         }
     }
