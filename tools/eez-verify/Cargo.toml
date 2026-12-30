@@ -1,0 +1,22 @@
+[package]
+name = "eez-verify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+alloy-consensus = { version = "2", features = ["serde"] }
+alloy-primitives = { version = "1", features = ["serde"] }
+alloy-rlp = "0.3"
+alloy-rpc-types-eth = { version = "2", features = ["serde"] }
+alloy-trie = "0.9"
+anyhow = "1"
+blst = "0.3"
+clap = { version = "4", features = ["derive"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[workspace]
