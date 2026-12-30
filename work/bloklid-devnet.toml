@@ -20,7 +20,7 @@ enable_logs_snapshot = false
 enable_curvy_indexing = false
 
 [indexer.confirmation]
-mode = "finalized"
+mode = "safe"
 
 [api]
 enabled = true
