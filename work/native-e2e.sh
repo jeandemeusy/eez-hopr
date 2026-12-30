@@ -8,10 +8,12 @@ set -euo pipefail
 CAST="${CAST:-cast}"
 export FOUNDRY_DISABLE_NIGHTLY_WARNING=1
 TICKET="${TICKET:-$(dirname "$0")/../repos/eez-rollup0/target/debug/examples/hoprd_ticket}"
+ANNOUNCE="${ANNOUNCE:-$(dirname "$0")/../repos/eez-rollup0/target/debug/examples/hoprd_announce}"
 
 HELLO=0x00000000000000000000000000000000000ee001
 CHANNELS=0x00000000000000000000000000000000000ee002
 TOKEN=0x00000000000000000000000000000000000ee003
+ANNOUNCEMENTS=0x00000000000000000000000000000000000ee004
 ALICE=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 ALICE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 BOB=0x70997970C51812dc3A010C7d01b50e0d17dc79C8
@@ -31,6 +33,10 @@ echo "== step 1: hello world"
 send "$ALICE_KEY" "$HELLO" "$("$CAST" format-bytes32-string 'hello eez')"
 echo "  read: $(call "$HELLO" 0x)"
 
+echo "== step 2a: native announcements (hoprd's announce payload, sent through the native token)"
+send "$ALICE_KEY" "$TOKEN" "$("$ANNOUNCE" "$TOKEN" "$ANNOUNCEMENTS" "$ALICE_KEY" 1 10000000000000000 /ip4/10.0.0.1/tcp/9091)"
+send "$BOB_KEY" "$TOKEN" "$("$ANNOUNCE" "$TOKEN" "$ANNOUNCEMENTS" "$BOB_KEY" 2 10000000000000000 /ip4/10.0.0.2/tcp/9091)"
+echo "  key bindings: $(call "$ANNOUNCEMENTS" 'getKeyBindingCount()(uint256)')"
 echo "== step 2: native channels"
 echo "  alice HOPR: $(call "$TOKEN" 'balanceOf(address)(uint256)' "$ALICE")"
 send "$ALICE_KEY" "$CHANNELS" 'updateDomainSeparator()'
@@ -47,4 +53,12 @@ echo "  channel state after: $(call "$CHANNELS" 'channelState(bytes32)(bytes32)'
 echo "  bob HOPR: $(call "$TOKEN" 'balanceOf(address)(uint256)' "$BOB")"
 echo "  replaying the same ticket must fail:"
 if send "$BOB_KEY" "$CHANNELS" "$CALLDATA" 2>/dev/null; then echo "  UNEXPECTED: replay accepted"; exit 1; else echo "  replay rejected"; fi
+echo "== step 3: hopr_* API (values with storage proofs)"
+rpc() { curl -s "$L2" -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"; }
+summ() { python3 -c 'import json,sys; r=json.load(sys.stdin); r=r.get("result",r); p=r.pop("proof",None); b=r.pop("block",{}); print("  block", int(b.get("number","0x0"),16), "proof accounts", len(p) if isinstance(p,list) else (1 if p else 0), json.dumps(r)[:600])'; }
+rpc hopr_listAccounts '[0,10,"latest"]' | summ
+rpc hopr_getAccount "[\"$BOB\",\"latest\"]" | summ
+rpc hopr_listChannels "[\"$ALICE\",\"outgoing\",0,10,\"latest\"]" | summ
+rpc hopr_listAllChannels '[0,10,"latest"]' | summ
+rpc hopr_getBalance "[\"$BOB\",\"latest\"]" | summ
 echo "== done, head $("$CAST" block-number --rpc-url "$L2")"
