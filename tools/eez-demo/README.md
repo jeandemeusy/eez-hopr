@@ -1,6 +1,6 @@
 # eez-demo
 
-A live demo of an EEZ L2 rollup that runs HOPR payment channels and proof of relay as native state. There is no indexer: the dashboard reads the state from the node through `hopr_*` and checks every state value against its storage proofs before showing it.
+A live demo of an EEZ L2 rollup that runs HOPR payment channels and proof of relay as native state. There is no indexer: like a HOPR node, the demo reaches the chain through `blokli-client` (its `EezClient` backend), which reads `hopr_*` and checks every state value against its storage proofs before returning it.
 
 - `traffic` keeps the chain busy: it funds and announces the nodes (the Anvil development accounts), opens, tops up and closes channels, and sends simulated packets over them. See the traffic model below.
 - `serve` is the dashboard: a verification pill, heads, the L1 commitment, the proof signer window, a channel graph (hover for balances), the nodes, the events and the generator's transactions, and a tamper switch.
@@ -31,7 +31,7 @@ cargo run --release -- serve
 
 Then open <http://127.0.0.1:8090>.
 
-It needs a devnet with the native contracts, and `eez-rollup0.worktrees/hopr-rpc` next to this directory's repository (`../../repos/`). `kurtosis` has to be on the `PATH` for the proof signer tile.
+It needs a devnet with the native contracts, `eez-rollup0.worktrees/hopr-rpc` next to this directory's repository (`../../repos/`) and the `blokli-client.worktrees/eez-rpc-backend` checkout next to the workspace (`../../../`). `kurtosis` has to be on the `PATH` for the proof signer tile.
 
 Other endpoints:
 
@@ -44,9 +44,22 @@ cargo run --release -- all \
 
 `--l2` and `--l1` also read `L2_RPC` and `L1_RPC`. `--enclave ""` skips the proof signer logs. The default commitment slot is that of rollup id 1. Run one traffic generator per chain: two would use the same accounts and nonces.
 
+## What goes through blokli-client
+
+| What | How |
+| ---- | --- |
+| Accounts, channels (with ticket index and epoch), balances | `BlokliQueryClient` queries, all pinned to one block with `EezClient::at_block` |
+| Domain separators, chain id, fee estimates, L2 head and safe head | `query_chain_info` |
+| Nonces | `query_transaction_count` |
+| Sending and confirming transactions | `BlokliTransactionClient`; they are signed locally |
+| Verification counts and the tamper switch | `verification_stats` and, with the client's `demo` feature, `set_tamper` |
+| L1-committed tier | a `TrustedHeads` that returns the hash from L1's registry |
+
+Raw JSON-RPC remains where the client has no equivalent: `eth_getLogs` and `eth_blockNumber` for the event feed, the L1 reads of the registry commitment, and `eth_getBlockByHash`/`eth_getBlockByNumber` to find the L2 block with the committed hash. The chain id is configured (`--chain-id`, default 6290), as it is not part of the state.
+
 ## What is proven
 
-Proven, against the state root of the block named in the status line under the header: accounts (key id, chain key, packet key, multiaddress), every channel (parties, balance, ticket index, epoch, closure time, status), HOPR balances, the channels contract's balance, domain separators and total supply. The verification pill turns red if any answer fails; the page then keeps the last verified values, greyed out.
+Proven, against the state root of the block named in the status line under the header: accounts (key id, chain key, packet key, multiaddress), every channel (parties, balance, ticket index, epoch, closure time, status), HOPR balances, the channels contract's balance, and domain separators. The verification pill turns red if any answer fails; the page then keeps the last verified values, greyed out.
 
 "Tamper" flips one byte of one storage proof value before verification, to show that the check is real.
 

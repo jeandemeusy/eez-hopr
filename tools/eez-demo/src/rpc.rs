@@ -1,8 +1,9 @@
-//! Minimal JSON-RPC over HTTP.
+//! Minimal JSON-RPC over HTTP, for what `blokli-client` has no equivalent of: logs, L1 and
+//! lookups of a block by hash.
 
 use std::time::Duration;
 
-use alloy_primitives::{B256, U64, U256};
+use alloy_primitives::{B256, U64};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -17,10 +18,7 @@ pub struct Rpc {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Head {
-    pub number: U64,
     pub hash: B256,
-    pub timestamp: U64,
-    pub base_fee_per_gas: Option<U256>,
 }
 
 impl Rpc {

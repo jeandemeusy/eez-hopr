@@ -2,6 +2,7 @@
 
 mod actions_log;
 mod amount;
+mod chain;
 mod feed;
 mod keys;
 mod packets;
@@ -56,6 +57,9 @@ pub struct Common {
     /// L2 JSON-RPC endpoint.
     #[arg(long, env = "L2_RPC", default_value = "http://127.0.0.1:63040")]
     pub l2: String,
+    /// Chain id of the L2. It is not part of the state, so the client is configured with it.
+    #[arg(long, default_value_t = 6290)]
+    pub chain_id: u64,
     /// File the traffic generator appends its actions to and the dashboard reads.
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../work/logs/eez-demo-actions.jsonl"))]
     pub actions_log: PathBuf,

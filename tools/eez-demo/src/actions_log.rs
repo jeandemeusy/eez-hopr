@@ -28,8 +28,6 @@ pub struct Tx {
     pub at: u64,
     pub text: String,
     pub tx: String,
-    pub block: u64,
-    pub gas: u64,
     pub ok: bool,
 }
 

@@ -391,7 +391,7 @@ const copy = v => `<span class="mono copy" data-copy="${v}" title="${v}">${short
 
 function render(s) {
   const v = s.verified, tiers = {latest:"latest", safe:"safe", l1:"L1-committed"};
-  $("chain").textContent = `chain ${s.chainId || "?"} · no indexer`;
+  $("chain").textContent = `chain ${s.chainId || "?"} · via blokli-client · no indexer`;
   $("head").textContent = s.l2Head ?? "–";
   $("safe").textContent = s.l2Safe || "–";
   $("safeSub").textContent = s.l2Safe === null ? "" : s.l2Safe === 0 ? "nothing settled yet" : behind(s.l2Head - s.l2Safe);
@@ -426,7 +426,7 @@ function render(s) {
     status.className = "";
     $("pillText").textContent = `Verified · block ${v.block} · ${v.stats.storageProofs} proofs · ${Math.max(1, Math.round(v.stats.verifyMicros / 1000))} ms`;
     const fallback = v.tier !== s.tier ? ` (no ${tiers[s.tier]} block yet)` : "";
-    $("statusText").innerHTML = `${v.stats.values} state values verified against Merkle proofs of the ${tiers[v.tier]} block${fallback} · hash ${copy(v.hash)} · state root ${copy(v.stateRoot)} · hash trusted from ${v.tier === "l1" ? "the L1 registry" : "the L2 node's header"}`;
+    $("statusText").innerHTML = `${v.stats.values} state values verified via blokli-client against Merkle proofs of the ${tiers[v.tier]} block${fallback} · hash ${copy(v.hash)} · state root ${copy(v.stateRoot)} · hash trusted from ${v.tier === "l1" ? "the L1 registry" : "the L2 node's header"}`;
   }
   status.title = s.error || $("statusText").textContent;
   pill.title = v ? `${v.stats.values} values, ${v.stats.storageProofs} storage proofs, ${v.stats.accountProofs} account proofs. Fetched and verified in ${v.totalMillis} ms.` : "";
@@ -436,7 +436,6 @@ function render(s) {
     $("openSub").textContent = `${v.pendingChannels} closing · ${v.channels.length} ever`;
     $("locked").textContent = num(v.locked, 1);
     $("lockedSub").textContent = v.escrowMatches ? "matches contract balance" : `contract holds ${num(v.escrow)}`;
-    $("lockedSub").title = `Verified native token supply: ${num(v.totalSupply)} HOPR`;
     verified = v;
     drawGraph();
     put("nodes", v.nodes.map(n => `<tr><td class="muted">${n.keyId}</td><td>${esc(n.name)}</td><td>${copy(n.address)}</td><td>${copy(n.packetKey)}</td><td class="mono muted" title="${esc(n.multiaddr ?? "")}">${esc(n.multiaddr ?? "none")}</td><td>${num(n.balance)}</td></tr>`).join(""));

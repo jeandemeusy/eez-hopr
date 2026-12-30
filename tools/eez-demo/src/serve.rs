@@ -6,14 +6,19 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use alloy_primitives::{Address, B256, U64, U256};
+use alloy_primitives::{Address, B256, U256};
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
     response::Html,
     routing::{get, post},
+};
+use blokli_client::{
+    BlokliClientError, ErrorKind,
+    eez::{BlockTag, EezClient, TrustedHeads},
 };
 use eez_hopr_rpc::types::ChannelStatus;
 use eez_native::{ANNOUNCEMENTS_ADDRESS, CHANNELS_ADDRESS, TOKEN_ADDRESS};
@@ -25,10 +30,11 @@ use crate::{
     Common, ServeArgs,
     actions_log::{self, Batch, Tx},
     amount::hopr,
+    chain,
     feed::{Book, Item, Kind, Log},
     keys,
     reads::{self, Snapshot, Stats},
-    rpc::{Head, Rpc},
+    rpc::Rpc,
     signer_log::{self, Window},
 };
 
@@ -106,7 +112,6 @@ struct Verified {
     locked: String,
     escrow: String,
     escrow_matches: bool,
-    total_supply: String,
     stats: Stats,
     total_millis: u128,
 }
@@ -204,21 +209,21 @@ fn to_view(
         .iter()
         .filter_map(|c| {
             Some(ChannelView {
-                id: c.channel_id,
+                id: c.id,
                 source: key_id(c.source)?,
                 destination: key_id(c.destination)?,
-                balance: hopr(c.data.balance),
-                weight: f64::from(c.data.balance),
-                ticket_index: c.data.ticket_index,
-                epoch: c.data.epoch,
-                closure_time: c.data.closure_time,
-                status: c.data.status,
+                balance: hopr(c.balance),
+                weight: f64::from(c.balance),
+                ticket_index: c.ticket_index,
+                epoch: c.epoch,
+                closure_time: c.closure_time,
+                status: c.status,
             })
         })
         .collect();
     let locked = snapshot.locked();
     Verified {
-        block: snapshot.number,
+        block: snapshot.info.number,
         hash: snapshot.hash,
         state_root: snapshot.state_root,
         tier,
@@ -232,69 +237,108 @@ fn to_view(
         locked: hopr(locked),
         escrow: hopr(snapshot.escrow),
         escrow_matches: locked == snapshot.escrow,
-        total_supply: hopr(snapshot.total_supply),
         stats: snapshot.stats,
         total_millis,
     }
 }
 
-/// The block of the wanted tier. Falls back to the latest one while the tier has none.
-async fn target(
-    l2: &Rpc,
-    wanted: Tier,
-    commitment: Option<Commitment>,
-    latest: Head,
-    safe: Option<Head>,
-) -> Result<(Tier, u64, B256)> {
-    match wanted {
-        Tier::Safe => {
-            if let Some(safe) = safe.filter(|s| !s.number.is_zero()) {
-                return Ok((Tier::Safe, safe.number.to(), safe.hash));
-            }
-        }
-        Tier::L1 => {
-            if let Some(Commitment {
-                hash,
-                block: Some(number),
-            }) = commitment
-                && number > 0
-            {
-                // The node only serves a limited window of old state.
-                l2.head(&format!("{number:#x}")).await?;
-                return Ok((Tier::L1, number, hash));
-            }
-        }
-        Tier::Latest => {}
+/// The block hash that L1's registry commits to, as the trust anchor of the L1 tier.
+#[derive(Debug, Default)]
+struct Committed(Mutex<Option<(u64, B256)>>);
+
+impl Committed {
+    fn set(&self, number: u64, hash: B256) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, hash));
     }
-    Ok((Tier::Latest, latest.number.to(), latest.hash))
+}
+
+#[async_trait]
+impl TrustedHeads for Committed {
+    async fn trusted_hash(&self, number: u64) -> Result<[u8; 32], BlokliClientError> {
+        match *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some((committed, hash)) if committed == number => Ok(hash.0),
+            _ => Err(ErrorKind::NoData.into()),
+        }
+    }
+}
+
+/// The clients the dashboard reads through, one per tier, so each counts its own verifications.
+struct Clients {
+    latest: EezClient,
+    safe: EezClient,
+    l1: EezClient,
+    committed: Arc<Committed>,
+    /// Only asks for head numbers, and is never tampered with.
+    heads: [EezClient; 2],
+}
+
+impl Clients {
+    fn new(common: &Common) -> Result<Self> {
+        let committed = Arc::new(Committed::default());
+        Ok(Self {
+            latest: chain::client(common, BlockTag::Latest)?,
+            safe: chain::client(common, BlockTag::Safe)?,
+            l1: chain::client(common, BlockTag::Safe)?.with_trusted_heads(committed.clone()),
+            committed,
+            heads: [
+                chain::client(common, BlockTag::Latest)?,
+                chain::client(common, BlockTag::Safe)?,
+            ],
+        })
+    }
+
+    fn of(&self, tier: Tier) -> &EezClient {
+        match tier {
+            Tier::Latest => &self.latest,
+            Tier::Safe => &self.safe,
+            Tier::L1 => &self.l1,
+        }
+    }
 }
 
 /// Reads and verifies the state whenever its block or the settings change.
-async fn state_loop(app: Arc<App>, l2: Rpc, names: Vec<(Address, &'static str)>) {
-    let mut done: Option<(Tier, B256, Settings)> = None;
-    let mut chain_id = None;
+async fn state_loop(
+    app: Arc<App>,
+    clients: Clients,
+    chain_id: u64,
+    names: Vec<(Address, &'static str)>,
+) {
+    let mut done: Option<(Tier, u64, Settings)> = None;
+    app.update(|v| v.chain_id = chain_id);
     loop {
         sleep(Duration::from_millis(250)).await;
         let settings = app.settings();
+        for client in [&clients.latest, &clients.safe, &clients.l1] {
+            client.set_tamper(settings.tamper);
+        }
+        let rejected = clients.of(settings.tier).verification_stats().rejected;
+        let mut used = settings.tier;
         let result: Result<()> = async {
-            let chain_id = match chain_id {
-                Some(id) => id,
-                None => {
-                    let id: u64 = l2.call::<U64>("eth_chainId", json!([])).await?.to();
-                    chain_id = Some(id);
-                    id
-                }
-            };
-            let latest = l2.head("latest").await?.context("no latest block")?;
-            let safe = l2.head("safe").await.unwrap_or_default();
+            let [latest, safe] = &clients.heads;
+            let latest = reads::info(latest).await?.number;
+            let safe = reads::info(safe).await.map_or(0, |info| info.number);
             app.update(|v| {
-                v.chain_id = chain_id;
-                v.l2_head = Some(latest.number.to());
-                v.l2_safe = Some(safe.map_or(0, |s| s.number.to()));
+                v.l2_head = Some(latest);
+                v.l2_safe = Some(safe);
             });
+            // Falls back to the latest block while the tier has none.
             let commitment = app.view().commitment;
-            let (tier, number, hash) = target(&l2, settings.tier, commitment, latest, safe).await?;
-            if done == Some((tier, hash, settings)) {
+            let (tier, number) = match settings.tier {
+                Tier::Safe if safe > 0 => (Tier::Safe, safe),
+                Tier::L1 => match commitment {
+                    Some(Commitment {
+                        hash,
+                        block: Some(number),
+                    }) if number > 0 => {
+                        clients.committed.set(number, hash);
+                        (Tier::L1, number)
+                    }
+                    _ => (Tier::Latest, latest),
+                },
+                _ => (Tier::Latest, latest),
+            };
+            used = tier;
+            if done == Some((tier, number, settings)) {
                 app.update(|v| {
                     v.refreshed_at = now_millis();
                     // Clears an error of the node that has passed.
@@ -305,10 +349,9 @@ async fn state_loop(app: Arc<App>, l2: Rpc, names: Vec<(Address, &'static str)>)
                 return Ok(());
             }
             let started = Instant::now();
-            let snapshot =
-                reads::snapshot(&l2, chain_id, number, hash, &[], settings.tamper).await?;
+            let snapshot = reads::snapshot(clients.of(tier), Some(number), &[]).await?;
             let verified = to_view(snapshot, tier, &names, started.elapsed().as_millis());
-            done = Some((tier, hash, settings));
+            done = Some((tier, number, settings));
             app.update(|v| {
                 v.verified = Some(verified);
                 v.error = None;
@@ -320,8 +363,13 @@ async fn state_loop(app: Arc<App>, l2: Rpc, names: Vec<(Address, &'static str)>)
         .await;
         if let Err(error) = result {
             done = None;
-            let text = format!("{error:#}");
-            let proof_failed = text.starts_with("verification failed");
+            let stats = clients.of(used).verification_stats();
+            // A fallback tier has its own client, so its count is compared with zero.
+            let proof_failed = stats.rejected > if used == settings.tier { rejected } else { 0 };
+            let text = match stats.last_error {
+                Some(last) if proof_failed => format!("proof verification failed: {last}"),
+                _ => format!("{error:#}"),
+            };
             app.update(|v| {
                 v.error = Some(text);
                 v.proof_failed = proof_failed;
@@ -471,6 +519,7 @@ pub async fn run(common: Common, args: ServeArgs) -> Result<()> {
     let l1 = Rpc::new(&args.l1)?;
     let registry = Address::from_str(&args.registry).context("registry address")?;
     let slot = B256::from_str(&args.commitment_slot).context("commitment slot")?;
+    let clients = Clients::new(&common)?;
     let names = keys::names()?;
     let app = Arc::new(App {
         view: Mutex::default(),
@@ -481,7 +530,12 @@ pub async fn run(common: Common, args: ServeArgs) -> Result<()> {
     let listener = TcpListener::bind(args.listen)
         .await
         .with_context(|| format!("listen on {}", args.listen))?;
-    tokio::spawn(state_loop(app.clone(), l2.clone(), names.clone()));
+    tokio::spawn(state_loop(
+        app.clone(),
+        clients,
+        common.chain_id,
+        names.clone(),
+    ));
     tokio::spawn(feed_loop(app.clone(), l2.clone(), names));
     tokio::spawn(l1_loop(app.clone(), l1, l2, registry, slot));
     if !args.enclave.is_empty() {

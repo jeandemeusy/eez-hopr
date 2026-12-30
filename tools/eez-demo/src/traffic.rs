@@ -11,11 +11,16 @@ use std::{
 
 use alloy_consensus::{SignableTransaction, TxEip1559, TxEnvelope};
 use alloy_eips::eip2718::Encodable2718;
-use alloy_primitives::{Address, B256, Bytes, TxKind, U64, U256, utils::parse_ether};
+use alloy_primitives::{Address, B256, Bytes, TxKind, U256, utils::parse_ether};
 use alloy_signer::SignerSync;
 use alloy_signer_local::PrivateKeySigner;
 use alloy_sol_types::SolCall;
 use anyhow::{Context, Result, anyhow, bail};
+use blokli_client::{
+    BlokliQueryClient, BlokliTransactionClient, ErrorKind, TrackingErrorKind,
+    api::{TransactionTrackingOutcome, TxId, types::TransactionStatus},
+    eez::{BlockTag, EezClient},
+};
 use eez_hopr_rpc::types::ChannelStatus;
 use eez_native::{
     ANNOUNCEMENTS_ADDRESS, CHANNELS_ADDRESS, TOKEN_ADDRESS,
@@ -37,19 +42,16 @@ use hopr_types::{
     primitive::prelude::HoprBalance,
 };
 use rand::{RngExt, SeedableRng, rngs::StdRng};
-use serde::Deserialize;
-use serde_json::json;
 use tokio::time::{Instant, sleep};
 
 use crate::{
     Common, TrafficArgs,
     actions_log::{self, Batch, Entry, Packet, Totals, Tx},
     amount::hopr,
-    keys,
+    chain, keys,
     packets::{Book, Pair, TicketParams},
     plan::{Action, Channel, NODE_FUNDS, World},
-    reads::{self, Snapshot},
-    rpc::{Head, Rpc},
+    reads::{self, Info, Snapshot},
 };
 
 /// Unused gas is not charged, so one limit covers every call.
@@ -59,14 +61,6 @@ const CHANGE_EVERY: u64 = 4;
 /// Packets of a batch the dashboard gets to draw.
 const SAMPLE: usize = 24;
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(60);
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Receipt {
-    status: U64,
-    block_number: U64,
-    gas_used: U64,
-}
 
 struct Node {
     name: String,
@@ -101,15 +95,17 @@ enum Purpose {
 }
 
 struct InFlight {
-    hash: B256,
+    id: TxId,
     text: String,
     sent: Instant,
     purpose: Purpose,
 }
 
 struct Generator {
-    rpc: Rpc,
+    client: EezClient,
     chain_id: u64,
+    /// Chain info of the last state read, for the fees.
+    info: Option<Info>,
     nodes: Vec<Node>,
     rng: StdRng,
     log: std::path::PathBuf,
@@ -191,24 +187,12 @@ fn announce_input(chain_key: &ChainKeypair, index: u8) -> Result<Bytes> {
 }
 
 impl Generator {
-    async fn head(&self) -> Result<Head> {
-        self.rpc.head("latest").await?.context("no latest block")
-    }
-
-    /// The verified state at the latest block, and that block.
-    async fn state(&self) -> Result<(Snapshot, Head)> {
-        let head = self.head().await?;
+    /// The verified state at the latest block.
+    async fn state(&mut self) -> Result<Snapshot> {
         let addresses: Vec<Address> = self.nodes.iter().map(Node::address).collect();
-        let snapshot = reads::snapshot(
-            &self.rpc,
-            self.chain_id,
-            head.number.to(),
-            head.hash,
-            &addresses,
-            false,
-        )
-        .await?;
-        Ok((snapshot, head))
+        let snapshot = reads::snapshot(&self.client, None, &addresses).await?;
+        self.info = Some(snapshot.info);
+        Ok(snapshot)
     }
 
     fn world(&self, snapshot: &Snapshot, now: u64) -> World {
@@ -227,44 +211,34 @@ impl Generator {
                     Some(Channel {
                         source: index(c.source)?,
                         destination: index(c.destination)?,
-                        status: c.data.status,
-                        balance: c.data.balance.saturating_to(),
-                        ticket_index: c.data.ticket_index,
-                        epoch: c.data.epoch,
-                        closure_time: c.data.closure_time,
+                        status: c.status,
+                        balance: c.balance.saturating_to(),
+                        ticket_index: c.ticket_index,
+                        epoch: c.epoch,
+                        closure_time: c.closure_time,
                     })
                 })
                 .collect(),
         }
     }
 
-    /// Signs and sends a call from node `from` without waiting for it.
-    async fn submit(&mut self, from: usize, to: Address, input: Bytes) -> Result<B256> {
-        let signer = &self.nodes[from].signer;
-        let pending: U64 = self
-            .rpc
-            .call(
-                "eth_getTransactionCount",
-                json!([signer.address(), "pending"]),
-            )
+    /// Signs a call of node `from` locally and submits it through the client, without waiting.
+    async fn submit(&mut self, from: usize, to: Address, input: Bytes) -> Result<TxId> {
+        let pending = self
+            .client
+            .query_transaction_count(&self.nodes[from].address().into_array())
             .await?;
         let nonce = self
             .nonces
             .get(&from)
-            .map_or(pending.to(), |&next| next.max(pending.to()));
-        let base_fee: u128 = self
-            .head()
-            .await?
-            .base_fee_per_gas
-            .unwrap_or_default()
-            .saturating_to();
-        let tip = 1_000_000_000;
+            .map_or(pending, |&next| next.max(pending));
+        let info = self.info.context("no chain info yet")?;
         let tx = TxEip1559 {
             chain_id: self.chain_id,
             nonce,
             gas_limit: GAS_LIMIT,
-            max_fee_per_gas: base_fee * 2 + tip,
-            max_priority_fee_per_gas: tip,
+            max_fee_per_gas: info.max_fee_per_gas,
+            max_priority_fee_per_gas: info.max_priority_fee_per_gas,
             to: TxKind::Call(to),
             value: U256::ZERO,
             access_list: Default::default(),
@@ -273,45 +247,34 @@ impl Generator {
         let signature = self.nodes[from]
             .signer
             .sign_hash_sync(&tx.signature_hash())?;
-        let raw = Bytes::from(TxEnvelope::from(tx.into_signed(signature)).encoded_2718());
-        match self.rpc.call("eth_sendRawTransaction", json!([raw])).await {
-            Ok(hash) => {
+        let raw = TxEnvelope::from(tx.into_signed(signature)).encoded_2718();
+        match self.client.submit_and_track_transaction(&raw).await {
+            Ok(id) => {
                 self.nonces.insert(from, nonce + 1);
-                Ok(hash)
+                Ok(id)
             }
             Err(error) => {
                 // Ask the node again next time.
                 self.nonces.remove(&from);
-                Err(error)
+                Err(error.into())
             }
         }
     }
 
-    async fn receipt(&self, hash: B256) -> Result<Option<Receipt>> {
-        self.rpc
-            .call("eth_getTransactionReceipt", json!([hash]))
-            .await
-    }
-
     /// Prints one line and records it for the dashboard. A revert is logged, not an error.
-    fn record(&mut self, hash: B256, text: String, receipt: &Receipt) -> Result<()> {
+    fn record(&mut self, id: &str, text: String, ok: bool) -> Result<()> {
         self.count += 1;
-        let ok = receipt.status == U64::from(1);
         let tx = Tx {
             at: unix_millis()? / 1000,
             text,
-            tx: hash.to_string(),
-            block: receipt.block_number.to(),
-            gas: receipt.gas_used.to(),
+            tx: id.to_owned(),
             ok,
         };
         println!(
-            "#{} {} | tx {} block {} gas {} {}",
+            "#{} {} | tx {} {}",
             self.count,
             tx.text,
             tx.tx,
-            tx.block,
-            tx.gas,
             if ok { "ok" } else { "REVERTED" }
         );
         actions_log::append(&self.log, &Entry::Tx(tx))
@@ -319,19 +282,26 @@ impl Generator {
 
     /// Sends a call and waits for it, for the setup.
     async fn act(&mut self, from: usize, to: Address, input: Bytes, text: String) -> Result<()> {
-        let hash = self
+        let id = self
             .submit(from, to, input)
             .await
             .map_err(|error| anyhow!("{text}: {error:#}"))?;
-        let deadline = Instant::now() + RECEIPT_TIMEOUT;
-        loop {
-            if let Some(receipt) = self.receipt(hash).await? {
-                return self.record(hash, text, &receipt);
+        match self
+            .client
+            .track_transaction(id.clone(), RECEIPT_TIMEOUT)
+            .await
+        {
+            Ok(TransactionTrackingOutcome::Confirmed(_)) => self.record(&id, text, true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::TrackingError(TrackingErrorKind::Reverted)
+                ) =>
+            {
+                self.record(&id, text, false)
             }
-            if Instant::now() > deadline {
-                bail!("{text}: no receipt for {hash}");
-            }
-            sleep(Duration::from_millis(250)).await;
+            Ok(_) => bail!("{text}: {id} was not confirmed"),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -339,8 +309,12 @@ impl Generator {
     async fn collect(&mut self) -> Result<()> {
         let mut waiting = Vec::new();
         for tx in std::mem::take(&mut self.in_flight) {
-            let receipt = self.receipt(tx.hash).await.unwrap_or_default();
-            if receipt.is_none() && tx.sent.elapsed() < RECEIPT_TIMEOUT {
+            let ok = match self.client.query_transaction_status(tx.id.clone()).await {
+                Ok(found) if found.status == TransactionStatus::Confirmed => Some(true),
+                Ok(found) if found.status == TransactionStatus::Reverted => Some(false),
+                _ => None,
+            };
+            if ok.is_none() && tx.sent.elapsed() < RECEIPT_TIMEOUT {
                 waiting.push(tx);
                 continue;
             }
@@ -349,10 +323,10 @@ impl Generator {
                 Purpose::Change(Some(pair)) => self.book.hold(pair, false),
                 Purpose::Change(None) => {}
             }
-            match receipt {
-                Some(receipt) => self.record(tx.hash, tx.text, &receipt)?,
+            match ok {
+                Some(ok) => self.record(&tx.id, tx.text, ok)?,
                 None => {
-                    eprintln!("no receipt for {}: {}", tx.hash, tx.text);
+                    eprintln!("not confirmed: {}: {}", tx.id, tx.text);
                     self.nonces.clear();
                 }
             }
@@ -375,12 +349,12 @@ impl Generator {
                 self.nodes[source].name
             );
             if self.book.redeemable(pair, epoch, index) {
-                let hash = self
+                let id = self
                     .submit(relay, CHANNELS_ADDRESS, input)
                     .await
                     .map_err(|error| anyhow!("{text}: {error:#}"))?;
                 self.in_flight.push(InFlight {
-                    hash,
+                    id,
                     text,
                     sent: Instant::now(),
                     purpose: Purpose::Redeem(pair),
@@ -481,8 +455,8 @@ impl Generator {
 
     /// Sets the domain separators, funds the nodes and announces them. Skips what exists.
     async fn setup(&mut self) -> Result<()> {
-        let (snapshot, _) = self.state().await?;
-        if snapshot.domain_separator.is_zero() {
+        let snapshot = self.state().await?;
+        if snapshot.info.domain_separator.is_zero() {
             for input in [
                 updateDomainSeparatorCall {}.abi_encode(),
                 updateLedgerDomainSeparatorCall {}.abi_encode(),
@@ -633,7 +607,7 @@ impl Generator {
                 ),
             ),
         };
-        let hash = self
+        let id = self
             .submit(from, to, input)
             .await
             .map_err(|error| anyhow!("{text}: {error:#}"))?;
@@ -641,7 +615,7 @@ impl Generator {
             self.book.hold(pair, true);
         }
         self.in_flight.push(InFlight {
-            hash,
+            id,
             text,
             sent: Instant::now(),
             purpose: Purpose::Change(closes),
@@ -653,7 +627,7 @@ impl Generator {
     async fn step(&mut self) -> Result<()> {
         // Before reading the state, which then includes what is collected here.
         self.collect().await?;
-        let (snapshot, head) = self.state().await?;
+        let snapshot = self.state().await?;
         // A node whose announcement failed earlier is retried before it takes part.
         if self
             .nodes
@@ -662,7 +636,8 @@ impl Generator {
         {
             return self.setup().await;
         }
-        let world = self.world(&snapshot, head.timestamp.to());
+        // Closure times are compared with the clock, as a node does.
+        let world = self.world(&snapshot, unix_millis()? / 1000);
         self.book.sync(&world.channels);
         self.second += 1;
 
@@ -679,7 +654,7 @@ impl Generator {
         if !changing && (few_open || self.second.is_multiple_of(CHANGE_EVERY)) {
             self.change_channels(&world).await?;
         }
-        self.send_packets(snapshot.domain_separator)?;
+        self.send_packets(snapshot.info.domain_separator)?;
         self.redeem().await
     }
 }
@@ -687,7 +662,6 @@ impl Generator {
 pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
     let price = parse_ether(&args.ticket_price).context("ticket price")?;
     let params = TicketParams::new(price.to(), args.win_prob)?;
-    let rpc = Rpc::new(&common.l2)?;
     let nodes = keys::names()?
         .into_iter()
         .zip(0..args.nodes)
@@ -699,16 +673,18 @@ pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let chain_id = loop {
-        match rpc.call::<U64>("eth_chainId", json!([])).await {
-            Ok(id) => break id.to(),
-            Err(error) => eprintln!("waiting for the L2 node: {error:#}"),
-        }
+    let mut config = chain::config(&common, BlockTag::Latest)?;
+    config.ticket_price = params.price;
+    config.min_ticket_winning_probability = params.win_prob;
+    let client = EezClient::new(config)?;
+    while let Err(error) = client.query_health().await {
+        eprintln!("waiting for the L2 node: {error}");
         sleep(Duration::from_secs(2)).await;
-    };
+    }
     let mut generator = Generator {
-        rpc,
-        chain_id,
+        client,
+        chain_id: common.chain_id,
+        info: None,
         nodes,
         rng: StdRng::seed_from_u64(args.seed),
         log: common.actions_log,
