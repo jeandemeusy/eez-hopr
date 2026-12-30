@@ -118,7 +118,6 @@ fn accept_with_a_matching_header(mut input: Input) -> Option<PublicValues> {
 /// ordinary halt, so leaving a node out of the witness makes the native call
 /// fail instead of making the block unprovable.
 #[test]
-#[ignore = "fails: eez-prover-evm must report NativeError::Fatal as PrecompileError::Fatal"]
 fn a_withheld_state_node_cannot_fail_a_native_call() {
     let (valid, _) = input(105);
     let expected = validate(valid.clone()).unwrap();

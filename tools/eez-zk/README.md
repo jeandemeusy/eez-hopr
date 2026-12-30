@@ -17,7 +17,7 @@ Blocks with native system transactions (type `0x45`) are refused.
 
 ## Known soundness gap
 
-A proof does not yet show that native contract calls were executed correctly. `eez-prover-evm` turns a failed state read inside a native contract into an ordinary halt, so a block producer can leave a node out of the witness, let the call fail, and build a header to match. The proof signer runs the same code. The fix belongs in `eez-prover-evm` (`src/native.rs`): report `NativeError::Fatal` as `PrecompileError::Fatal`. `cargo test --release -p eez-zk-lib -- --ignored` reproduces it.
+A withheld state node now aborts validation (fixed in `eez-prover-evm` and `eez-evm`; `a_withheld_state_node_cannot_fail_a_native_call` covers it).
 
 ## Layout
 
