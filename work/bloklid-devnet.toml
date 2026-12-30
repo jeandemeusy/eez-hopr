@@ -2,7 +2,7 @@
 # BLOKLI_EEZ_CHAIN_ID=6290 and BLOKLI_EEZ_START_BLOCK set; contracts come from contracts.toml.
 data_directory = "data"
 network = "eez-x"
-rpc_url = "http://127.0.0.1:52770"
+rpc_url = "http://127.0.0.1:57325"
 expected_block_time_ms = 1000
 # Local devnet: Kurtosis assigns the port on each start.
 max_rpc_requests_per_sec = 200
