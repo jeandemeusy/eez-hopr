@@ -1,0 +1,12 @@
+[package]
+name = "eez-zk-program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Routes every alloy `keccak256` through the patched tiny-keccak.
+alloy-primitives = { workspace = true, features = ["tiny-keccak"] }
+eez-zk-lib.workspace = true
+sp1-zkvm.workspace = true

@@ -2,3 +2,5 @@ work/.env
 work/data/
 repos/
 tools/eez-verify/target/
+tools/eez-zk/target/
+tools/eez-zk/**/target/

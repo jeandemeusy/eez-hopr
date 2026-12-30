@@ -1,0 +1,23 @@
+[package]
+name = "eez-zk-lib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+alloy-consensus.workspace = true
+alloy-genesis.workspace = true
+alloy-primitives.workspace = true
+alloy-rlp.workspace = true
+alloy-rpc-types-debug.workspace = true
+eez-l2-evm.workspace = true
+eez-primitives.workspace = true
+reth-chainspec.workspace = true
+reth-primitives-traits.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stateless-reth.workspace = true
+
+[dev-dependencies]
+alloy-primitives = { workspace = true, features = ["serde"] }

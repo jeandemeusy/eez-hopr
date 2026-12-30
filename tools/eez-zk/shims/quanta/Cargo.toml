@@ -1,0 +1,6 @@
+[package]
+name = "quanta"
+version = "0.13.0"
+edition = "2024"
+license = "MIT"
+description = "Stand-in for `quanta`, which does not build for the zkVM. Only `Instant` is used."

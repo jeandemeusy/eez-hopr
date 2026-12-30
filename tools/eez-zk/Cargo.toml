@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = ["lib", "program", "script"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.96"
+
+# Versions and git revisions match the proof signer's manifest
+# (eez-rollup0 provers/stateless-ecdsa/Cargo.toml); Cargo.lock started as a copy of its lock.
+[workspace.dependencies]
+stateless-reth = { package = "stateless", git = "https://github.com/eez-association/stateless", rev = "935f25aa0c28c36c3c169e36e36b823206c5a856" }
+reth-chainspec           = { git = "https://github.com/paradigmxyz/reth", tag = "v2.7.0" }
+reth-primitives-traits   = { version = "0.8.1", default-features = false }
+alloy-consensus        = { version = "=2.5.0", default-features = false }
+alloy-genesis          = { version = "=2.5.0", default-features = false }
+alloy-primitives       = { version = "1", default-features = false }
+alloy-rlp              = { version = "0.3", features = ["derive"] }
+alloy-rpc-types-debug  = { version = "=2.5.0", default-features = false }
+clap               = { version = "4", features = ["derive"] }
+eyre               = "0.6"
+hex                = "0.4"
+serde              = { version = "1", features = ["derive"] }
+serde_json         = "1"
+eez-primitives = { path = "../../repos/eez-rollup0/crates/eez-primitives", features = ["revm"] }
+# `eez-prover-evm` under another key: cargo loads path dependencies in key order and
+# caches workspace roots, so this has to load before any crate of eez-rollup0's root
+# workspace. Otherwise its `workspace = true` entries resolve against the wrong root.
+eez-l2-evm = { package = "eez-prover-evm", path = "../../repos/eez-rollup0/provers/stateless-ecdsa/crates/eez-prover-evm" }
+eez-zk-lib = { path = "lib" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+sp1-build = "6.10.0"
+sp1-sdk = { version = "6.10.0", features = ["blocking"] }
+sp1-zkvm = "6.10.0"
+
+# eez-prover-evm names eez-primitives by git revision; use the local crate everywhere.
+[patch."https://github.com/eez-association/eez-rollup0"]
+eez-primitives = { path = "../../repos/eez-rollup0/crates/eez-primitives" }
+
+# SP1 precompile patches, and a stand-in for `quanta`. They only change behaviour on the zkVM target.
+[patch.crates-io]
+crypto-bigint = { git = "https://github.com/sp1-patches/RustCrypto-bigint", tag = "patch-0.5.5-sp1-6.10.0-r2" }
+k256 = { git = "https://github.com/sp1-patches/elliptic-curves", tag = "patch-k256-13.4-sp1-6.2.0" }
+quanta = { path = "shims/quanta" }
+sha2_10 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
+tiny-keccak = { git = "https://github.com/sp1-patches/tiny-keccak", tag = "patch-2.0.2-sp1-6.10.0" }
+
+# reth main at the merge of paradigmxyz/reth#27622 (fa9e76a), via the
+# debjit-bw/reth fork because a patch cannot point back at its own source. Every
+# reth crate is redirected, including those stateless pulls by tag, so the graph
+# keeps one reth source.
+[patch."https://github.com/paradigmxyz/reth"]
+reth-chainspec                  = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-consensus                  = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-consensus-common           = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-db-models                  = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-ethereum-consensus         = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-ethereum-forks             = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-ethereum-primitives        = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-evm                        = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-evm-ethereum               = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-execution-errors           = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-execution-types            = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-network-peers              = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-prune-types                = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-stages-types               = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-static-file-types          = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-storage-api                = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-storage-errors             = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-trie-common                = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+reth-trie-sparse                = { git = "https://github.com/debjit-bw/reth", rev = "fa9e76ab4fd69d8323c3bbbbe43470f64aa47cb7" }
+
+
+[profile.release]
+opt-level = 3
+lto = "thin"

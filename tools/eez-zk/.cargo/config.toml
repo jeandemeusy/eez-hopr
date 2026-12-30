@@ -1,0 +1,6 @@
+# `eez-primitives` enables `reth-codec`, which pulls in `zstd-sys`, a C library
+# that does not build for the zkVM. Block validation never compresses, so skip
+# its build script for the guest target. The link fails if anything starts to
+# reference a zstd symbol.
+[target.riscv64im-succinct-zkvm-elf.zstd]
+rustc-link-lib = []
