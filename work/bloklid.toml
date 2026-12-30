@@ -1,0 +1,29 @@
+# bloklid on the EEZ-X testnet L2 (step 0). Run from ~/Documents/hopr/eez/work with
+# BLOKLI_EEZ_START_BLOCK set to the deploy block, and append contracts.toml as [contracts].
+data_directory = "data"
+network = "eez-x"
+rpc_url = "https://chiadox.eez.dev/rpc/l2"
+rpc_ws_url = "wss://chiadox.eez.dev/ws/l2"
+expected_block_time_ms = 1000
+# Public endpoint: stay polite.
+max_rpc_requests_per_sec = 20
+max_block_range = 10000
+
+[database]
+type = "sqlite"
+index_path = "data/bloklid-index.db"
+logs_path = "data/bloklid-logs.db"
+max_connections = 10
+
+[indexer]
+fast_sync = true
+enable_logs_snapshot = false
+enable_curvy_indexing = false
+
+[indexer.confirmation]
+mode = "finalized"
+
+[api]
+enabled = true
+bind_address = "127.0.0.1:8080"
+playground_enabled = true
