@@ -103,7 +103,8 @@ impl World {
         let nodes = self.balances.len();
         let open = self.with_status(ChannelStatus::Open);
         let pending = self.with_status(ChannelStatus::PendingToClose);
-        let target = (nodes * 2).min(nodes * nodes.saturating_sub(1));
+        // Few enough for the graph to stay readable.
+        let target = (nodes * 3 / 2).min(nodes * nodes.saturating_sub(1));
 
         let (new, existing): (Vec<_>, Vec<_>) = self.fundable().into_iter().partition(|&(s, d)| {
             self.channel(s, d)
@@ -135,12 +136,12 @@ impl World {
 
         let weight = |possible: bool, weight: u32| if possible { weight } else { 0 };
         let weights = [
-            weight(!new.is_empty(), if open.len() < target { 30 } else { 3 }),
+            weight(!new.is_empty(), if open.len() < target { 30 } else { 1 }),
             weight(!top_up.is_empty(), 8),
             weight(!redeemable.is_empty(), 50),
             weight(open.len() > 3 && pending.len() < MAX_PENDING, 5),
             weight(!due.is_empty(), 25),
-            weight(open.len() > 4, 2),
+            weight(open.len() > 4, if open.len() > target { 12 } else { 2 }),
             weight(treasury && !poor.is_empty(), 40),
         ];
         let total: u32 = weights.iter().sum();
