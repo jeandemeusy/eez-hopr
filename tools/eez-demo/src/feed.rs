@@ -56,6 +56,9 @@ pub struct Item {
     pub kind: Kind,
     pub text: String,
     pub channel: Option<B256>,
+    /// What a redemption paid out.
+    #[serde(skip)]
+    pub paid: Option<U256>,
 }
 
 /// What earlier logs told about channels, needed to turn new channel words into amounts.
@@ -118,7 +121,7 @@ impl Book {
             let Some(&signature) = log.topics.first() else {
                 continue;
             };
-            let mut push = |kind, channel, text| {
+            let mut push = |kind, channel, text, paid| {
                 items.push(Item {
                     block: log.block_number.to(),
                     at: log.block_timestamp.map(|t| t.to()),
@@ -126,6 +129,7 @@ impl Book {
                     kind,
                     text,
                     channel,
+                    paid,
                 });
             };
             macro_rules! decode {
@@ -155,12 +159,14 @@ impl Book {
                         Kind::Open,
                         Some(e.channelId),
                         format!("{source} opened a channel to {destination} with {amount} HOPR"),
+                        None,
                     );
                 } else {
                     push(
                         Kind::Fund,
                         Some(e.channelId),
                         format!("{source} added {amount} HOPR to the channel to {destination}"),
+                        None,
                     );
                 }
             } else if signature == ChannelBalanceDecreased::SIGNATURE_HASH {
@@ -185,6 +191,7 @@ impl Book {
                         "{destination} redeemed {amount} ticket #{} from {source}",
                         state.ticket_index.saturating_sub(1)
                     ),
+                    spent.get(&e.channelId).map(|wei| U256::from(*wei)),
                 );
             } else if signature == OutgoingChannelClosureInitiated::SIGNATURE_HASH {
                 let e = decode!(OutgoingChannelClosureInitiated);
@@ -194,6 +201,7 @@ impl Book {
                     Kind::Closure,
                     Some(e.channelId),
                     format!("{source} started closing the channel to {destination}"),
+                    None,
                 );
             } else if signature == ChannelClosed::SIGNATURE_HASH {
                 let e = decode!(ChannelClosed);
@@ -206,6 +214,7 @@ impl Book {
                         "channel {source} → {destination} closed, {} HOPR returned",
                         hopr(U256::from(before))
                     ),
+                    None,
                 );
             } else if signature == KeyBinding::SIGNATURE_HASH {
                 let e = decode!(KeyBinding);
@@ -217,6 +226,7 @@ impl Book {
                         self.name(e.chain_key),
                         e.key_id
                     ),
+                    None,
                 );
             } else if signature == AddressAnnouncement::SIGNATURE_HASH {
                 let e = decode!(AddressAnnouncement);
@@ -224,6 +234,7 @@ impl Book {
                     Kind::Announce,
                     None,
                     format!("{} announced {}", self.name(e.node), e.baseMultiaddr),
+                    None,
                 );
             } else if signature == RevokeAnnouncement::SIGNATURE_HASH {
                 let e = decode!(RevokeAnnouncement);
@@ -231,6 +242,7 @@ impl Book {
                     Kind::Announce,
                     None,
                     format!("{} revoked its announcement", self.name(e.node)),
+                    None,
                 );
             } else if signature == Transfer::SIGNATURE_HASH && !internal {
                 let e = decode!(Transfer);
@@ -243,6 +255,7 @@ impl Book {
                         hopr(e.value),
                         self.name(e.to)
                     ),
+                    None,
                 );
             }
         }

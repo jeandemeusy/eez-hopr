@@ -23,7 +23,7 @@ use tokio::{net::TcpListener, process::Command, time::sleep};
 
 use crate::{
     Common, ServeArgs,
-    actions_log::{self, Entry},
+    actions_log::{self, Batch, Tx},
     amount::hopr,
     feed::{Book, Item, Kind, Log},
     keys,
@@ -131,9 +131,16 @@ struct View {
     proof_failed: bool,
     /// Unix milliseconds of the last successful refresh.
     refreshed_at: u64,
+    /// Redemptions on chain since the dashboard started, from logs.
     redeemed: u64,
+    /// HOPR they paid to relays.
+    earned: String,
+    #[serde(skip)]
+    earned_wei: U256,
     feed: Vec<Item>,
-    actions: Vec<Entry>,
+    actions: Vec<Tx>,
+    /// Latest seconds of simulated packets, newest first.
+    batches: Vec<Batch>,
 }
 
 struct App {
@@ -350,10 +357,14 @@ async fn feed_loop(app: Arc<App>, l2: Rpc, names: Vec<(Address, &'static str)>) 
             let items = book.read(&logs);
             next = to + 1;
             app.update(|v| {
-                v.redeemed += items
+                for item in items
                     .iter()
                     .filter(|i| i.kind == Kind::Redeem && i.block > start)
-                    .count() as u64;
+                {
+                    v.redeemed += 1;
+                    v.earned_wei += item.paid.unwrap_or_default();
+                }
+                v.earned = hopr(v.earned_wei);
                 for item in items {
                     v.feed.insert(0, item);
                 }
@@ -437,7 +448,7 @@ async fn state(State(app): State<Arc<App>>) -> Json<View> {
     let mut view = app.view();
     view.tier = settings.tier;
     view.tamper = settings.tamper;
-    view.actions = actions_log::tail(&app.actions_log, 8);
+    (view.actions, view.batches) = actions_log::tail(&app.actions_log, 20, 8);
     Json(view)
 }
 

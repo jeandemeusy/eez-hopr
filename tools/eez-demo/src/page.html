@@ -47,6 +47,17 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;padding:0 2
 .kpi{padding:12px 16px;border-left:1px solid var(--line);min-width:0}
 .kpi:first-child{border-left:0}
 .kpi .value{font-size:22px;font-weight:500;line-height:1.4;white-space:nowrap}
+.traffic{display:flex;align-items:baseline;gap:24px;padding:8px 16px;border-bottom:1px solid var(--line);flex:none;white-space:nowrap;overflow:hidden}
+.traffic span{color:var(--muted);font-size:12px}
+.traffic b{color:var(--text);font-size:15px;font-weight:500;margin-right:4px}
+.traffic .hint{margin-left:auto;min-width:0}
+.packet{pointer-events:none}
+.packet.direct{fill:#7b8494;opacity:.55}
+.packet.relayed{fill:var(--accent)}
+.packet.winning{fill:#fff}
+#status{display:flex;gap:16px}
+#params{color:var(--text);flex:none}
+#statusText{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .kpi .sub{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
 
 .grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
@@ -110,7 +121,6 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
 .list li.new{animation:in 1.2s ease-out}
 @keyframes in{from{background:#222941}}
 #actions li{grid-template-columns:8px 56px minmax(0,1fr) 88px}
-#actions .block{display:none}
 [hidden]{display:none!important}
 .stale{opacity:.45}
 
@@ -146,7 +156,7 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
     <span class="tip">Corrupt one storage proof before verification to show that the check is real</span>
   </button>
 </header>
-<div id="status">Connecting…</div>
+<div id="status"><span id="params"></span><span id="statusText">Connecting…</span></div>
 <main>
   <section class="kpis">
     <div class="kpi"><div class="label">L2 head</div><div class="value" id="head">–</div><div class="sub">as the node reports</div></div>
@@ -155,13 +165,17 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
     <div class="kpi"><div class="label">Proof signer</div><div class="value" id="signer">–</div><div class="sub" id="signerSub"></div></div>
     <div class="kpi state"><div class="label">Open channels</div><div class="value" id="open">–</div><div class="sub" id="openSub"></div></div>
     <div class="kpi state"><div class="label">HOPR in channels</div><div class="value" id="locked">–</div><div class="sub" id="lockedSub"></div></div>
-    <div class="kpi"><div class="label">Tickets redeemed</div><div class="value" id="redeemed">–</div><div class="sub">from logs since start</div></div>
+    <div class="kpi"><div class="label">Redeemed on chain</div><div class="value" id="redeemed">–</div><div class="sub" id="earned">from logs since start</div></div>
   </section>
   <div class="grid">
     <div class="column">
       <section class="panel state" id="graphPanel">
         <div class="head"><span class="label">Payment channels</span>
-          <span class="legend"><span><b></b>open<span class="wide">, width is balance</span></span><span><b class="closing"></b>closing</span><span><b class="redeem"></b>ticket redeemed</span><span>hover for balances</span></span>
+          <span class="legend"><span><b></b>open<span class="wide">, width is balance</span></span><span><b class="closing"></b>closing</span><span><b class="redeem"></b>winning ticket</span><span class="wide">hover for balances</span></span>
+        </div>
+        <div class="traffic" title="Packets are simulated off chain; only winning tickets reach the chain">
+          <span><b id="pRelayed">–</b>relayed</span><span><b id="pDirect">–</b>direct</span><span><b id="pTickets">–</b>tickets</span><span><b id="pWinners">–</b><span id="pShare">winning</span></span><span><b id="pPending">–</b>to redeem</span>
+          <span class="hint">packets simulated off chain</span>
         </div>
         <div id="graphBox"><svg id="graph"></svg></div>
       </section>
@@ -178,7 +192,7 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
       <div class="head">
         <div class="tabs">
           <button class="label on" data-tab="feed">Events</button>
-          <button class="label" data-tab="actions">Generator transactions</button>
+          <button class="label" data-tab="actions">Generator</button>
         </div>
         <span class="hint" id="sideHint">from logs, not proven</span>
       </div>
@@ -219,7 +233,9 @@ function el(tag, attrs, parent) {
   return e;
 }
 const svg = $("graph");
-const layer = {edges: el("g", {}, svg), nodes: el("g", {}, svg), labels: el("g", {}, svg)};
+const layer = {edges: el("g", {}, svg), packets: el("g", {}, svg), nodes: el("g", {}, svg), labels: el("g", {}, svg)};
+// Where each node is drawn, by key id, and the key id of each address.
+const positions = new Map(), keyIds = new Map();
 
 function focus() {
   svg.classList.toggle("focus", hover !== null);
@@ -229,17 +245,29 @@ function focus() {
   }
 }
 
+const R = 18;
+// Curved to the right of the direction, so both directions of a pair stay apart.
+function curve(a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, bend = Math.min(36, len * .1);
+  const mx = (a[0] + b[0]) / 2 - dy / len * bend, my = (a[1] + b[1]) / 2 + dx / len * bend;
+  const trim = (p, r) => { const x = mx - p[0], y = my - p[1], l = Math.hypot(x, y) || 1; return [p[0] + x / l * r, p[1] + y / l * r]; };
+  const from = trim(a, R + 2), to = trim(b, R + 4);
+  return {from, to, mx, my, d: `M${from} Q${mx},${my} ${to}`};
+}
+
 function drawGraph() {
   if (!verified) return;
   const v = verified, w = $("graphBox").clientWidth, h = $("graphBox").clientHeight;
   if (!w || !h) return;
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  const n = v.nodes.length, pos = new Map();
-  const R = 18, cx = w / 2, cy = (h - 24) / 2;
+  const n = v.nodes.length, pos = positions;
+  pos.clear();
+  const cx = w / 2, cy = (h - 24) / 2;
   const rx = Math.min(w / 2 - 64, (h / 2) * 1.7), ry = h / 2 - 48;
   v.nodes.forEach((node, i) => {
     const a = 2 * Math.PI * i / Math.max(n, 1) - Math.PI / 2;
     pos.set(node.keyId, [cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+    keyIds.set(node.address.toLowerCase(), node.keyId);
     let d = dots.get(node.keyId);
     if (!d) {
       const g = el("g", {class:"node"}, layer.nodes);
@@ -269,12 +297,7 @@ function drawGraph() {
       e.hit.onmouseleave = () => { hover = null; focus(); };
       edges.set(c.id, e);
     }
-    // Curved to the right of the direction, so both directions of a pair stay apart.
-    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, bend = Math.min(36, len * .1);
-    const mx = (a[0] + b[0]) / 2 - dy / len * bend, my = (a[1] + b[1]) / 2 + dx / len * bend;
-    const trim = (p, r) => { const x = mx - p[0], y = my - p[1], l = Math.hypot(x, y) || 1; return [p[0] + x / l * r, p[1] + y / l * r]; };
-    const from = trim(a, R + 2), to = trim(b, R + 4);
-    const d = `M${from} Q${mx},${my} ${to}`;
+    const {from, to, mx, my, d} = curve(a, b);
     e.path.setAttribute("d", d);
     e.hit.setAttribute("d", d);
     e.arrow.setAttribute("transform", `translate(${to}) rotate(${Math.atan2(to[1] - my, to[0] - mx) * 180 / Math.PI})`);
@@ -299,6 +322,57 @@ function pulse(e) {
   const length = e.path.getTotalLength(), dash = 24;
   const p = el("path", {class:"pulse", d:e.path.getAttribute("d"), "stroke-dasharray":`${dash} ${length + dash}`}, e.g);
   p.animate([{strokeDashoffset: dash}, {strokeDashoffset: -length}], {duration: 1100, easing: "ease-in-out"}).onfinish = () => p.remove();
+}
+
+// Dots on their way, capped to keep the graph readable.
+const flying = [], MAX_DOTS = 30, HOP_MS = 700;
+function fly(packet) {
+  if (flying.length >= MAX_DOTS) return;
+  const nodes = packet.path.map(a => positions.get(keyIds.get(a.toLowerCase())));
+  if (nodes.some(p => !p)) return;
+  const hops = nodes.slice(1).map((b, i) => el("path", {d: curve(nodes[i], b).d}));
+  const kind = hops.length < 2 ? "direct" : packet.winning ? "relayed winning" : "relayed";
+  const dot = el("circle", {class: "packet " + kind, r: hops.length < 2 ? 2.5 : 3.5, cx: -10, cy: -10}, layer.packets);
+  flying.push({dot, hops, lengths: hops.map(h => h.getTotalLength()), start: performance.now()});
+}
+function frame(now) {
+  for (let i = flying.length - 1; i >= 0; i--) {
+    const f = flying[i], t = Math.max(0, now - f.start) / HOP_MS, hop = Math.floor(t);
+    if (hop >= f.hops.length) { f.dot.remove(); flying.splice(i, 1); continue; }
+    const p = f.hops[hop].getPointAtLength((t - hop) * f.lengths[hop]);
+    f.dot.setAttribute("cx", p.x);
+    f.dot.setAttribute("cy", p.y);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+const history = new Map();
+let lastBatch = "";
+function drawTraffic(s) {
+  const batch = s.batches[0];
+  if (batch) {
+    const t = batch.totals;
+    $("params").textContent = `ticket price ${batch.ticketPrice} HOPR · win prob ${num(batch.winProb * 100)}% · winning ticket ${batch.ticketValue} HOPR`;
+    $("pRelayed").textContent = num(t.relayed);
+    $("pDirect").textContent = num(t.direct);
+    $("pTickets").textContent = num(t.tickets);
+    $("pWinners").textContent = num(t.winners);
+    $("pShare").textContent = t.tickets ? `winning (${num(100 * t.winners / t.tickets, 1)}%)` : "winning";
+    $("pPending").textContent = batch.pending;
+    const id = batch.run + "/" + batch.seq;
+    // Spread over the second the batch covers. Old batches are not replayed.
+    if (id !== lastBatch && Date.now() / 1000 - batch.at < 4) {
+      batch.sample.forEach((p, i) => setTimeout(() => fly(p), i * 1000 / batch.sample.length));
+    }
+    lastBatch = id;
+  }
+  for (const b of s.batches) history.set(`${b.run}/${b.seq}`, {at: b.at, kind: "announce", text: `${b.sent} packets · ${b.relayed} relayed · ${b.winning} winning ticket${b.winning === 1 ? "" : "s"}`});
+  for (const a of s.actions) history.set(a.tx, {at: a.at, kind: a.ok ? (a.text.includes("redeems") ? "redeem" : "fund") : "closure", text: a.text + (a.ok ? "" : " (reverted)"), block: a.block, tx: a.tx});
+  const rows = [...history.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, 60);
+  history.clear();
+  for (const [k, v] of rows) history.set(k, v);
+  put("actions", rows.map(([, r]) => `<li class="${r.kind}" title="${r.block ? "block " + r.block + ": " : ""}${esc(r.text)}"><span class="dot"></span><span class="time" data-at="${r.at}"></span><span class="text">${esc(r.text)}</span>${r.tx ? copy(esc(r.tx)) : "<span></span>"}</li>`).join("") || `<li class="empty">no traffic yet</li>`);
 }
 
 function drawFeed(items) {
@@ -328,6 +402,8 @@ function render(s) {
   $("signer").textContent = s.signer ? s.signer.toBlock : "–";
   $("signerSub").textContent = s.signer ? `signed ${s.signer.fromBlock}–${s.signer.toBlock}` : "no signer log";
   $("redeemed").textContent = num(s.redeemed);
+  $("earned").textContent = `${num(s.earned || 0)} HOPR to relays`;
+  $("earned").title = "Paid by redeemed tickets since the dashboard started, from event logs";
   document.querySelectorAll("[data-tier]").forEach(b => b.classList.toggle("on", b.dataset.tier === s.tier));
   $("tamper").classList.toggle("on", s.tamper);
   $("tamper").setAttribute("aria-checked", s.tamper);
@@ -340,19 +416,19 @@ function render(s) {
     pill.className = status.className = "bad";
     $("pillText").textContent = "Verification failed";
     // Slots and addresses are shortened here, the tooltip has them in full.
-    status.textContent = `${v ? `Rejected. Showing the last verified block ${v.block}. ` : "Rejected. "}${s.error.replace(/0x[0-9a-fA-F]{40,}/g, short)}`;
+    $("statusText").textContent = `${v ? `Rejected. Showing the last verified block ${v.block}. ` : "Rejected. "}${s.error.replace(/0x[0-9a-fA-F]{40,}/g, short)}`;
   } else if (stale) {
     pill.className = status.className = "warn";
     $("pillText").textContent = v ? `Stale · block ${v.block}` : "Not verified yet";
-    status.textContent = s.error || "No fresh data, retrying";
+    $("statusText").textContent = s.error || "No fresh data, retrying";
   } else {
     pill.className = "ok";
     status.className = "";
     $("pillText").textContent = `Verified · block ${v.block} · ${v.stats.storageProofs} proofs · ${Math.max(1, Math.round(v.stats.verifyMicros / 1000))} ms`;
     const fallback = v.tier !== s.tier ? ` (no ${tiers[s.tier]} block yet)` : "";
-    status.innerHTML = `${v.stats.values} state values on this page verified against Merkle proofs of the ${tiers[v.tier]} block${fallback} · hash ${copy(v.hash)} · state root ${copy(v.stateRoot)} · hash trusted from ${v.tier === "l1" ? "the L1 registry" : "the L2 node's header"}`;
+    $("statusText").innerHTML = `${v.stats.values} state values verified against Merkle proofs of the ${tiers[v.tier]} block${fallback} · hash ${copy(v.hash)} · state root ${copy(v.stateRoot)} · hash trusted from ${v.tier === "l1" ? "the L1 registry" : "the L2 node's header"}`;
   }
-  status.title = s.error || status.textContent;
+  status.title = s.error || $("statusText").textContent;
   pill.title = v ? `${v.stats.values} values, ${v.stats.storageProofs} storage proofs, ${v.stats.accountProofs} account proofs. Fetched and verified in ${v.totalMillis} ms.` : "";
 
   if (v) {
@@ -366,7 +442,7 @@ function render(s) {
     put("nodes", v.nodes.map(n => `<tr><td class="muted">${n.keyId}</td><td>${esc(n.name)}</td><td>${copy(n.address)}</td><td>${copy(n.packetKey)}</td><td class="mono muted" title="${esc(n.multiaddr ?? "")}">${esc(n.multiaddr ?? "none")}</td><td>${num(n.balance)}</td></tr>`).join(""));
   }
   drawFeed(s.feed);
-  put("actions", s.actions.map(a => `<li class="${a.ok ? "" : "closure"}" title="${esc(a.text)}"><span class="dot"></span><span class="time" data-at="${a.at}"></span><span class="block">${a.block}</span><span class="text" title="block ${a.block}: ${esc(a.text)}">${esc(a.text)}${a.ok ? "" : " (reverted)"}</span>${copy(esc(a.tx))}</li>`).join("") || `<li class="empty">no transactions yet</li>`);
+  drawTraffic(s);
   document.querySelectorAll("[data-at]").forEach(e => e.textContent = ago(Number(e.dataset.at)));
 }
 
@@ -377,7 +453,7 @@ document.querySelectorAll("[data-tier]").forEach(b => b.onclick = () => set({tie
 $("tamper").onclick = () => set({tamper: !$("tamper").classList.contains("on")});
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-tab]").forEach(o => { o.classList.toggle("on", o === b); $(o.dataset.tab).hidden = o !== b; });
-  $("sideHint").textContent = b.dataset.tab === "feed" ? "from logs, not proven" : "sent by the demo";
+  $("sideHint").textContent = b.dataset.tab === "feed" ? "from logs, not proven" : "simulated packets and sent transactions";
 });
 document.addEventListener("click", e => {
   const value = e.target.dataset?.copy;
@@ -394,7 +470,7 @@ async function poll() {
   } catch (e) {
     $("pill").className = $("status").className = "warn";
     $("pillText").textContent = "Disconnected";
-    $("status").textContent = "Dashboard server unreachable, retrying";
+    $("statusText").textContent = "Dashboard server unreachable, retrying";
     document.querySelectorAll(".state").forEach(x => x.classList.add("stale"));
     console.error(e);
   }

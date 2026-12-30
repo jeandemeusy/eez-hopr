@@ -1,4 +1,5 @@
-//! Picks the next action of the traffic generator from the current state, without reverting ones.
+//! Picks the next change of the channels from the current state, without reverting ones. Tickets
+//! come from the packets, see [`crate::packets`].
 
 use eez_hopr_rpc::types::ChannelStatus;
 use rand::{Rng, RngExt};
@@ -41,14 +42,6 @@ pub enum Action {
         source: usize,
         destination: usize,
         amount: u128,
-    },
-    /// The destination redeems a winning ticket of the source.
-    Redeem {
-        source: usize,
-        destination: usize,
-        amount: u128,
-        index: u64,
-        epoch: u32,
     },
     InitiateClosure {
         source: usize,
@@ -115,14 +108,8 @@ impl World {
             .into_iter()
             .filter(|&(s, d)| {
                 self.channel(s, d)
-                    .is_some_and(|c| c.status == ChannelStatus::Open && c.balance < 60 * HOPR)
+                    .is_some_and(|c| c.status == ChannelStatus::Open && c.balance < 20 * HOPR)
             })
-            .collect();
-        let redeemable: Vec<Channel> = open
-            .iter()
-            .chain(&pending)
-            .filter(|c| c.balance >= TENTH)
-            .copied()
             .collect();
         let due: Vec<Channel> = pending
             .iter()
@@ -138,8 +125,8 @@ impl World {
         let weights = [
             weight(!new.is_empty(), if open.len() < target { 30 } else { 1 }),
             weight(!top_up.is_empty(), 8),
-            weight(!redeemable.is_empty(), 50),
-            weight(open.len() > 3 && pending.len() < MAX_PENDING, 5),
+            // Enough channels stay open for packets to have relays.
+            weight(open.len() > target / 2 && pending.len() < MAX_PENDING, 5),
             weight(!due.is_empty(), 25),
             weight(open.len() > 4, if open.len() > target { 12 } else { 2 }),
             weight(treasury && !poor.is_empty(), 40),
@@ -165,25 +152,15 @@ impl World {
                     amount: amount(rng, 5 * HOPR, max),
                 })
             }
-            2 => {
-                let c = pick(rng, &redeemable)?;
-                Some(Action::Redeem {
-                    source: c.source,
-                    destination: c.destination,
-                    amount: amount(rng, TENTH, (2 * HOPR).min(c.balance)),
-                    index: c.ticket_index,
-                    epoch: c.epoch,
-                })
-            }
-            3 => pick(rng, &open).map(|c| Action::InitiateClosure {
+            2 => pick(rng, &open).map(|c| Action::InitiateClosure {
                 source: c.source,
                 destination: c.destination,
             }),
-            4 => pick(rng, &due).map(|c| Action::FinalizeClosure {
+            3 => pick(rng, &due).map(|c| Action::FinalizeClosure {
                 source: c.source,
                 destination: c.destination,
             }),
-            5 => pick(rng, &open).map(|c| Action::CloseIncoming {
+            4 => pick(rng, &open).map(|c| Action::CloseIncoming {
                 source: c.source,
                 destination: c.destination,
             }),
@@ -236,27 +213,6 @@ mod tests {
                 }
                 c.balance += amount;
             }
-            Action::Redeem {
-                source,
-                destination,
-                amount,
-                index,
-                epoch,
-            } => {
-                let i = find(world, source, destination).unwrap();
-                let c = &mut world.channels[i];
-                assert_ne!(c.status, ChannelStatus::Closed);
-                assert_eq!((c.ticket_index, c.epoch), (index, epoch));
-                assert!(amount > 0 && c.balance >= amount);
-                c.balance -= amount;
-                c.ticket_index += 1;
-                match find(world, destination, source) {
-                    Some(r) if world.channels[r].status != ChannelStatus::Closed => {
-                        world.channels[r].balance += amount;
-                    }
-                    _ => world.balances[destination] += amount,
-                }
-            }
             Action::InitiateClosure {
                 source,
                 destination,
@@ -301,15 +257,17 @@ mod tests {
                 balances: vec![900_000 * HOPR, 120 * HOPR, 0, 7 * HOPR, 1000 * HOPR],
                 channels: Vec::new(),
             };
-            let (mut redeemed, mut finalized) = (0, 0);
+            let mut finalized = 0;
             for _ in 0..2000 {
                 world.now += 2;
-                let action = world.choose(&mut rng).expect("something to do");
-                redeemed += usize::from(matches!(action, Action::Redeem { .. }));
+                // Nothing to do while enough channels are open and funded.
+                let Some(action) = world.choose(&mut rng) else {
+                    continue;
+                };
                 finalized += usize::from(matches!(action, Action::FinalizeClosure { .. }));
                 apply(&mut world, action);
             }
-            assert!(redeemed > 100 && finalized > 0, "{redeemed} {finalized}");
+            assert!(finalized > 0);
         }
     }
 }

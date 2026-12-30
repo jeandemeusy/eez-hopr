@@ -1,14 +1,22 @@
-//! Keeps the chain busy: announces the nodes, then opens, funds, redeems and closes channels.
+//! Keeps the chain busy: announces the nodes, then opens, funds and closes channels and sends
+//! simulated packets over them. Only the winning tickets of the relays reach the chain.
+//!
+//! Packets go out once a second. Transactions are sent without waiting for them, so a slow block
+//! does not slow the packets down; their receipts are collected in the following seconds.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use alloy_consensus::{SignableTransaction, TxEip1559, TxEnvelope};
 use alloy_eips::eip2718::Encodable2718;
-use alloy_primitives::{Address, B256, Bytes, TxKind, U64, U256};
+use alloy_primitives::{Address, B256, Bytes, TxKind, U64, U256, utils::parse_ether};
 use alloy_signer::SignerSync;
 use alloy_signer_local::PrivateKeySigner;
 use alloy_sol_types::SolCall;
 use anyhow::{Context, Result, anyhow, bail};
+use eez_hopr_rpc::types::ChannelStatus;
 use eez_native::{
     ANNOUNCEMENTS_ADDRESS, CHANNELS_ADDRESS, TOKEN_ADDRESS,
     announcements::KEY_BINDING_FEE,
@@ -22,12 +30,9 @@ use eez_native::{
 use hopr_bindings::ContractAddresses;
 use hopr_types::{
     chain::payload::{BasicPayloadGenerator, PayloadGenerator},
-    crypto::{
-        prelude::{ChainKeypair, HalfKey, Hash, Keypair, OffchainKeypair, Response},
-        vrf::derive_vrf_parameters,
-    },
+    crypto::prelude::{ChainKeypair, HalfKey, Hash, Keypair, OffchainKeypair, Response},
     internal::prelude::{
-        AnnouncementData, KeyBinding, RedeemableTicket, TicketBuilder, WinningProbability,
+        AcknowledgedTicket, AnnouncementData, KeyBinding, TicketBuilder, WinningProbability,
     },
     primitive::prelude::HoprBalance,
 };
@@ -38,9 +43,10 @@ use tokio::time::{Instant, sleep};
 
 use crate::{
     Common, TrafficArgs,
-    actions_log::{self, Entry},
+    actions_log::{self, Batch, Entry, Packet, Totals, Tx},
     amount::hopr,
     keys,
+    packets::{Book, Pair, TicketParams},
     plan::{Action, Channel, NODE_FUNDS, World},
     reads::{self, Snapshot},
     rpc::{Head, Rpc},
@@ -48,6 +54,11 @@ use crate::{
 
 /// Unused gas is not charged, so one limit covers every call.
 const GAS_LIMIT: u64 = 1_000_000;
+/// Seconds between two changes of the channels, once enough are open.
+const CHANGE_EVERY: u64 = 4;
+/// Packets of a batch the dashboard gets to draw.
+const SAMPLE: usize = 24;
+const RECEIPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,9 +85,26 @@ impl Node {
     }
 }
 
-struct Sent {
-    tx: B256,
-    receipt: Receipt,
+/// A winning ticket a relay still has to redeem.
+struct Winner {
+    pair: Pair,
+    epoch: u32,
+    index: u64,
+    input: Bytes,
+}
+
+/// What a sent transaction is for.
+enum Purpose {
+    Redeem(Pair),
+    /// A change of the channels, and the channel it closes.
+    Change(Option<Pair>),
+}
+
+struct InFlight {
+    hash: B256,
+    text: String,
+    sent: Instant,
+    purpose: Purpose,
 }
 
 struct Generator {
@@ -86,6 +114,23 @@ struct Generator {
     rng: StdRng,
     log: std::path::PathBuf,
     count: u64,
+    /// Next nonce of each sender, ahead of the node while transactions are pending.
+    nonces: HashMap<usize, u64>,
+    params: TicketParams,
+    packets_per_sec: u32,
+    book: Book,
+    winners: VecDeque<Winner>,
+    in_flight: Vec<InFlight>,
+    totals: Totals,
+    /// Unix milliseconds of the start.
+    run: u64,
+    second: u64,
+}
+
+fn unix_millis() -> Result<u64> {
+    Ok(u64::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+    )?)
 }
 
 fn payload_input(tx: hopr_types::chain::payload::TransactionRequest) -> Result<Bytes> {
@@ -102,41 +147,37 @@ fn contracts() -> ContractAddresses {
     }
 }
 
-/// The `redeemTicket` calldata hoprd would send for a winning ticket.
-fn redeem_input(
-    issuer: &ChainKeypair,
-    redeemer: &ChainKeypair,
-    domain_separator: B256,
-    amount: u128,
+/// The ticket the sender issues to the relay, already acknowledged by the next hop.
+fn issue_ticket(
+    sender: &ChainKeypair,
+    relay: Address,
+    domain_separator: &Hash,
+    params: &TicketParams,
     index: u64,
     epoch: u32,
     rng: &mut StdRng,
-) -> Result<Bytes> {
-    let domain_separator = Hash::from(domain_separator.0);
+) -> Result<AcknowledgedTicket> {
     let mut half_key = || HalfKey::try_from(rng.random::<[u8; 32]>().as_ref());
     let response = Response::from_half_keys(&half_key()?, &half_key()?)?;
-    let ack = TicketBuilder::default()
-        .counterparty(redeemer.public().to_address())
-        .amount(amount)
+    Ok(TicketBuilder::default()
+        .counterparty(relay.0.0)
+        .amount(params.value)
         .index(index)
         .channel_epoch(epoch)
-        .win_prob(WinningProbability::ALWAYS)
+        .win_prob(WinningProbability::try_from_f64(params.win_prob)?)
         .challenge(response.to_challenge()?)
-        .build_signed(issuer, &domain_separator)?
-        .into_acknowledged(response);
-    let vrf_params = derive_vrf_parameters(
-        ack.ticket.verified_hash(),
-        redeemer,
-        domain_separator.as_ref(),
-    )?;
-    let ticket = RedeemableTicket {
-        ticket: ack.ticket,
-        response: ack.response,
-        vrf_params,
-        channel_dst: domain_separator,
-    };
-    let generator = BasicPayloadGenerator::new(redeemer.public().to_address(), contracts());
-    payload_input(generator.redeem_ticket(ticket)?)
+        .build_signed(sender, domain_separator)?
+        .into_acknowledged(response))
+}
+
+/// The `redeemTicket` calldata hoprd would send. Fails for a losing ticket.
+fn redeem_input(
+    ticket: AcknowledgedTicket,
+    relay: &ChainKeypair,
+    domain_separator: &Hash,
+) -> Result<Bytes> {
+    let generator = BasicPayloadGenerator::new(relay.public().to_address(), contracts());
+    payload_input(generator.redeem_ticket(ticket.into_redeemable(relay, domain_separator)?)?)
 }
 
 /// The key binding and multiaddress announcement hoprd would send for node `index`.
@@ -197,16 +238,20 @@ impl Generator {
         }
     }
 
-    /// Signs and sends a call from node `from` and waits for its receipt.
-    async fn send(&self, from: usize, to: Address, input: Bytes) -> Result<Sent> {
+    /// Signs and sends a call from node `from` without waiting for it.
+    async fn submit(&mut self, from: usize, to: Address, input: Bytes) -> Result<B256> {
         let signer = &self.nodes[from].signer;
-        let nonce: U64 = self
+        let pending: U64 = self
             .rpc
             .call(
                 "eth_getTransactionCount",
                 json!([signer.address(), "pending"]),
             )
             .await?;
+        let nonce = self
+            .nonces
+            .get(&from)
+            .map_or(pending.to(), |&next| next.max(pending.to()));
         let base_fee: u128 = self
             .head()
             .await?
@@ -216,7 +261,7 @@ impl Generator {
         let tip = 1_000_000_000;
         let tx = TxEip1559 {
             chain_id: self.chain_id,
-            nonce: nonce.to(),
+            nonce,
             gas_limit: GAS_LIMIT,
             max_fee_per_gas: base_fee * 2 + tip,
             max_priority_fee_per_gas: tip,
@@ -225,55 +270,213 @@ impl Generator {
             access_list: Default::default(),
             input,
         };
-        let signature = signer.sign_hash_sync(&tx.signature_hash())?;
+        let signature = self.nodes[from]
+            .signer
+            .sign_hash_sync(&tx.signature_hash())?;
         let raw = Bytes::from(TxEnvelope::from(tx.into_signed(signature)).encoded_2718());
-        let hash: B256 = self
-            .rpc
-            .call("eth_sendRawTransaction", json!([raw]))
-            .await?;
-
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let receipt: Option<Receipt> = self
-                .rpc
-                .call("eth_getTransactionReceipt", json!([hash]))
-                .await?;
-            if let Some(receipt) = receipt {
-                return Ok(Sent { tx: hash, receipt });
+        match self.rpc.call("eth_sendRawTransaction", json!([raw])).await {
+            Ok(hash) => {
+                self.nonces.insert(from, nonce + 1);
+                Ok(hash)
             }
-            if Instant::now() > deadline {
-                bail!("no receipt for {hash} after 60 s");
+            Err(error) => {
+                // Ask the node again next time.
+                self.nonces.remove(&from);
+                Err(error)
             }
-            sleep(Duration::from_millis(250)).await;
         }
     }
 
-    /// Sends, prints one line and records it for the dashboard. A revert is logged, not an error.
-    async fn act(&mut self, from: usize, to: Address, input: Bytes, text: String) -> Result<()> {
-        let sent = self
-            .send(from, to, input)
+    async fn receipt(&self, hash: B256) -> Result<Option<Receipt>> {
+        self.rpc
+            .call("eth_getTransactionReceipt", json!([hash]))
             .await
-            .map_err(|error| anyhow!("{text}: {error:#}"))?;
+    }
+
+    /// Prints one line and records it for the dashboard. A revert is logged, not an error.
+    fn record(&mut self, hash: B256, text: String, receipt: &Receipt) -> Result<()> {
         self.count += 1;
-        let ok = sent.receipt.status == U64::from(1);
-        let entry = Entry {
-            at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+        let ok = receipt.status == U64::from(1);
+        let tx = Tx {
+            at: unix_millis()? / 1000,
             text,
-            tx: sent.tx.to_string(),
-            block: sent.receipt.block_number.to(),
-            gas: sent.receipt.gas_used.to(),
+            tx: hash.to_string(),
+            block: receipt.block_number.to(),
+            gas: receipt.gas_used.to(),
             ok,
         };
         println!(
             "#{} {} | tx {} block {} gas {} {}",
             self.count,
-            entry.text,
-            entry.tx,
-            entry.block,
-            entry.gas,
+            tx.text,
+            tx.tx,
+            tx.block,
+            tx.gas,
             if ok { "ok" } else { "REVERTED" }
         );
-        actions_log::append(&self.log, &entry)
+        actions_log::append(&self.log, &Entry::Tx(tx))
+    }
+
+    /// Sends a call and waits for it, for the setup.
+    async fn act(&mut self, from: usize, to: Address, input: Bytes, text: String) -> Result<()> {
+        let hash = self
+            .submit(from, to, input)
+            .await
+            .map_err(|error| anyhow!("{text}: {error:#}"))?;
+        let deadline = Instant::now() + RECEIPT_TIMEOUT;
+        loop {
+            if let Some(receipt) = self.receipt(hash).await? {
+                return self.record(hash, text, &receipt);
+            }
+            if Instant::now() > deadline {
+                bail!("{text}: no receipt for {hash}");
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Records the transactions that made it into a block.
+    async fn collect(&mut self) -> Result<()> {
+        let mut waiting = Vec::new();
+        for tx in std::mem::take(&mut self.in_flight) {
+            let receipt = self.receipt(tx.hash).await.unwrap_or_default();
+            if receipt.is_none() && tx.sent.elapsed() < RECEIPT_TIMEOUT {
+                waiting.push(tx);
+                continue;
+            }
+            match tx.purpose {
+                Purpose::Redeem(pair) => self.book.settled(pair, self.params.value),
+                Purpose::Change(Some(pair)) => self.book.hold(pair, false),
+                Purpose::Change(None) => {}
+            }
+            match receipt {
+                Some(receipt) => self.record(tx.hash, tx.text, &receipt)?,
+                None => {
+                    eprintln!("no receipt for {}: {}", tx.hash, tx.text);
+                    self.nonces.clear();
+                }
+            }
+        }
+        self.in_flight = waiting;
+        Ok(())
+    }
+
+    /// Redeems the winning tickets, in the order they were issued, which keeps the indices of each
+    /// channel ascending. A ticket that cannot be sent stays for the next second.
+    async fn redeem(&mut self) -> Result<()> {
+        while let Some(winner) = self.winners.front() {
+            let (pair, epoch, index) = (winner.pair, winner.epoch, winner.index);
+            let input = winner.input.clone();
+            let (source, relay) = pair;
+            let text = format!(
+                "{} redeems ticket #{index} of {} HOPR from {}",
+                self.nodes[relay].name,
+                hopr(U256::from(self.params.value)),
+                self.nodes[source].name
+            );
+            if self.book.redeemable(pair, epoch, index) {
+                let hash = self
+                    .submit(relay, CHANNELS_ADDRESS, input)
+                    .await
+                    .map_err(|error| anyhow!("{text}: {error:#}"))?;
+                self.in_flight.push(InFlight {
+                    hash,
+                    text,
+                    sent: Instant::now(),
+                    purpose: Purpose::Redeem(pair),
+                });
+            } else {
+                eprintln!("dropped: {text}, the channel no longer takes it");
+                self.book.settled(pair, self.params.value);
+            }
+            self.winners.pop_front();
+        }
+        Ok(())
+    }
+
+    /// Sends one second of packets and keeps the winning tickets of the relays.
+    fn send_packets(&mut self, domain_separator: B256) -> Result<()> {
+        let domain_separator = Hash::from(domain_separator.0);
+        let (mut relayed, mut winning) = (0, 0);
+        let mut sample = Vec::new();
+        for i in 0..self.packets_per_sec {
+            let path = self
+                .book
+                .path(self.nodes.len(), &self.params, &mut self.rng);
+            let mut won = false;
+            if let Some(relay) = path.relay {
+                let pair = (path.source, relay);
+                let (index, epoch) = self.book.issue(pair).context("relay without a channel")?;
+                let relay_key = self.nodes[relay].chain_key()?;
+                let ticket = issue_ticket(
+                    &self.nodes[path.source].chain_key()?,
+                    self.nodes[relay].address(),
+                    &domain_separator,
+                    &self.params,
+                    index,
+                    epoch,
+                    &mut self.rng,
+                )?;
+                won = ticket.is_winning(&relay_key, &domain_separator);
+                if won {
+                    self.book.won(pair, self.params.value);
+                    self.winners.push_back(Winner {
+                        pair,
+                        epoch,
+                        index,
+                        input: redeem_input(ticket, &relay_key, &domain_separator)?,
+                    });
+                }
+                relayed += 1;
+                winning += u32::from(won);
+            }
+            // Evenly spread over the second, and every winner.
+            let step = (self.packets_per_sec as usize / SAMPLE).max(1);
+            if won || (i as usize).is_multiple_of(step) {
+                sample.push(Packet {
+                    path: [Some(path.source), path.relay, Some(path.destination)]
+                        .into_iter()
+                        .flatten()
+                        .map(|node| self.nodes[node].address())
+                        .collect(),
+                    winning: won,
+                });
+            }
+        }
+        self.totals.direct += u64::from(self.packets_per_sec - relayed);
+        self.totals.relayed += u64::from(relayed);
+        self.totals.tickets += u64::from(relayed);
+        self.totals.winners += u64::from(winning);
+        let pending = self.winners.len()
+            + self
+                .in_flight
+                .iter()
+                .filter(|t| matches!(t.purpose, Purpose::Redeem(_)))
+                .count();
+        if self.second.is_multiple_of(10) {
+            let t = self.totals;
+            println!(
+                "packets: direct {} relayed {} tickets {} winners {} pending {pending}",
+                t.direct, t.relayed, t.tickets, t.winners
+            );
+        }
+        actions_log::append(
+            &self.log,
+            &Entry::Packets(Batch {
+                at: unix_millis()? / 1000,
+                run: self.run,
+                seq: self.second,
+                ticket_price: hopr(U256::from(self.params.price)),
+                win_prob: self.params.win_prob,
+                ticket_value: hopr(U256::from(self.params.value)),
+                sent: self.packets_per_sec,
+                relayed,
+                winning,
+                pending,
+                totals: self.totals,
+                sample,
+            }),
+        )
     }
 
     /// Sets the domain separators, funds the nodes and announces them. Skips what exists.
@@ -297,7 +500,8 @@ impl Generator {
             let address = self.nodes[index].address();
             let name = self.nodes[index].name.clone();
             if index > 0 && snapshot.balance(address) < U256::from(NODE_FUNDS / 2) {
-                self.refill(index).await?;
+                let (input, text) = self.refill(index);
+                self.act(0, TOKEN_ADDRESS, input, text).await?;
             }
             if snapshot.accounts.iter().all(|a| a.chain_key != address) {
                 let input = announce_input(&self.nodes[index].chain_key()?, u8::try_from(index)?)?;
@@ -313,7 +517,7 @@ impl Generator {
         Ok(())
     }
 
-    async fn refill(&mut self, node: usize) -> Result<()> {
+    fn refill(&self, node: usize) -> (Bytes, String) {
         let input = transferCall {
             to: self.nodes[node].address(),
             amount: U256::from(NODE_FUNDS),
@@ -325,33 +529,44 @@ impl Generator {
             hopr(U256::from(NODE_FUNDS)),
             self.nodes[node].name
         );
-        self.act(0, TOKEN_ADDRESS, input.into(), text).await
+        (input.into(), text)
     }
 
-    async fn step(&mut self) -> Result<()> {
-        let (snapshot, head) = self.state().await?;
-        // A node whose announcement failed earlier is retried before it takes part.
-        if self
-            .nodes
-            .iter()
-            .any(|n| snapshot.accounts.iter().all(|a| a.chain_key != n.address()))
-        {
-            return self.setup().await;
-        }
-        let world = self.world(&snapshot, head.timestamp.to());
+    /// Picks the next change of the channels and sends it.
+    async fn change_channels(&mut self, world: &World) -> Result<()> {
         let Some(action) = world.choose(&mut self.rng) else {
             return Ok(());
         };
+        // A ticket redeemed after its channel closed would revert.
+        let closes = match action {
+            Action::FinalizeClosure {
+                source,
+                destination,
+            }
+            | Action::CloseIncoming {
+                source,
+                destination,
+            } => {
+                if self.book.owed((source, destination)) > 0 {
+                    return Ok(());
+                }
+                Some((source, destination))
+            }
+            _ => None,
+        };
         let name = |i: usize| self.nodes[i].name.clone();
-        let h = |wei: u128| hopr(U256::from(wei));
-        let (from, input, text) = match action {
-            Action::Refill { node } => return self.refill(node).await,
+        let (from, to, input, text) = match action {
+            Action::Refill { node } => {
+                let (input, text) = self.refill(node);
+                (0, TOKEN_ADDRESS, input, text)
+            }
             Action::Fund {
                 source,
                 destination,
                 amount,
             } => (
                 source,
+                CHANNELS_ADDRESS,
                 Bytes::from(
                     fundChannelCall {
                         account: self.nodes[destination].address(),
@@ -363,38 +578,15 @@ impl Generator {
                     "{} funds the channel to {} with {} HOPR",
                     name(source),
                     name(destination),
-                    h(amount)
+                    hopr(U256::from(amount))
                 ),
             ),
-            Action::Redeem {
-                source,
-                destination,
-                amount,
-                index,
-                epoch,
-            } => {
-                let text = format!(
-                    "{} redeems a {} HOPR ticket #{index} from {}",
-                    name(destination),
-                    h(amount),
-                    name(source)
-                );
-                let input = redeem_input(
-                    &self.nodes[source].chain_key()?,
-                    &self.nodes[destination].chain_key()?,
-                    snapshot.domain_separator,
-                    amount,
-                    index,
-                    epoch,
-                    &mut self.rng,
-                )?;
-                (destination, input, text)
-            }
             Action::InitiateClosure {
                 source,
                 destination,
             } => (
                 source,
+                CHANNELS_ADDRESS,
                 initiateOutgoingChannelClosureCall {
                     destination: self.nodes[destination].address(),
                 }
@@ -411,6 +603,7 @@ impl Generator {
                 destination,
             } => (
                 source,
+                CHANNELS_ADDRESS,
                 finalizeOutgoingChannelClosureCall {
                     destination: self.nodes[destination].address(),
                 }
@@ -427,6 +620,7 @@ impl Generator {
                 destination,
             } => (
                 destination,
+                CHANNELS_ADDRESS,
                 closeIncomingChannelCall {
                     source: self.nodes[source].address(),
                 }
@@ -439,11 +633,60 @@ impl Generator {
                 ),
             ),
         };
-        self.act(from, CHANNELS_ADDRESS, input, text).await
+        let hash = self
+            .submit(from, to, input)
+            .await
+            .map_err(|error| anyhow!("{text}: {error:#}"))?;
+        if let Some(pair) = closes {
+            self.book.hold(pair, true);
+        }
+        self.in_flight.push(InFlight {
+            hash,
+            text,
+            sent: Instant::now(),
+            purpose: Purpose::Change(closes),
+        });
+        Ok(())
+    }
+
+    /// One second of traffic.
+    async fn step(&mut self) -> Result<()> {
+        // Before reading the state, which then includes what is collected here.
+        self.collect().await?;
+        let (snapshot, head) = self.state().await?;
+        // A node whose announcement failed earlier is retried before it takes part.
+        if self
+            .nodes
+            .iter()
+            .any(|n| snapshot.accounts.iter().all(|a| a.chain_key != n.address()))
+        {
+            return self.setup().await;
+        }
+        let world = self.world(&snapshot, head.timestamp.to());
+        self.book.sync(&world.channels);
+        self.second += 1;
+
+        let few_open = world
+            .channels
+            .iter()
+            .filter(|c| c.status == ChannelStatus::Open)
+            .count()
+            < self.nodes.len();
+        let changing = self
+            .in_flight
+            .iter()
+            .any(|t| matches!(t.purpose, Purpose::Change(_)));
+        if !changing && (few_open || self.second.is_multiple_of(CHANGE_EVERY)) {
+            self.change_channels(&world).await?;
+        }
+        self.send_packets(snapshot.domain_separator)?;
+        self.redeem().await
     }
 }
 
 pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
+    let price = parse_ether(&args.ticket_price).context("ticket price")?;
+    let params = TicketParams::new(price.to(), args.win_prob)?;
     let rpc = Rpc::new(&common.l2)?;
     let nodes = keys::names()?
         .into_iter()
@@ -470,18 +713,34 @@ pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
         rng: StdRng::seed_from_u64(args.seed),
         log: common.actions_log,
         count: 0,
+        nonces: HashMap::new(),
+        params,
+        packets_per_sec: args.packets_per_sec,
+        book: Book::default(),
+        winners: VecDeque::new(),
+        in_flight: Vec::new(),
+        totals: Totals::default(),
+        run: unix_millis()?,
+        second: 0,
     };
+    println!(
+        "ticket price {} HOPR, winning probability {}, winning ticket {} HOPR, {} packets/s",
+        hopr(U256::from(params.price)),
+        params.win_prob,
+        hopr(U256::from(params.value)),
+        args.packets_per_sec
+    );
     while let Err(error) = generator.setup().await {
         eprintln!("setup failed, retrying: {error:#}");
         sleep(Duration::from_secs(3)).await;
     }
 
-    let mut ticks = tokio::time::interval(Duration::from_millis(args.pace_ms.max(1)));
+    let mut ticks = tokio::time::interval(Duration::from_secs(1));
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
         if let Err(error) = generator.step().await {
-            eprintln!("action failed: {error:#}");
+            eprintln!("step failed: {error:#}");
         }
     }
 }
@@ -489,28 +748,42 @@ pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::amount::HOPR;
+
+    fn key(index: u8) -> ChainKeypair {
+        ChainKeypair::from_secret(keys::signer(index).unwrap().to_bytes().as_slice()).unwrap()
+    }
 
     #[test]
     fn builds_the_hoprd_payloads() {
-        let alice =
-            ChainKeypair::from_secret(keys::signer(0).unwrap().to_bytes().as_slice()).unwrap();
-        let bob =
-            ChainKeypair::from_secret(keys::signer(1).unwrap().to_bytes().as_slice()).unwrap();
+        let (alice, bob) = (key(0), key(1));
+        let dst = Hash::from(eez_native::channels::compute_domain_separator(6290).0);
+        let params = TicketParams::new(HOPR / 100, 0.1).unwrap();
+        let relay = keys::signer(1).unwrap().address();
         let mut rng = StdRng::seed_from_u64(1);
-        let redeem = redeem_input(
-            &alice,
-            &bob,
-            eez_native::channels::compute_domain_separator(6290),
-            10,
-            0,
-            1,
-            &mut rng,
-        )
-        .unwrap();
-        assert_eq!(
-            redeem[..4],
-            eez_native::channels::IChannels::redeemTicketCall::SELECTOR
-        );
+        let mut winners = 0;
+        for index in 0..500 {
+            let ticket = issue_ticket(&alice, relay, &dst, &params, index, 1, &mut rng).unwrap();
+            assert_eq!(
+                ticket.verified_ticket().amount,
+                HoprBalance::from(params.value)
+            );
+            assert_eq!(ticket.verified_ticket().index, index);
+            let winning = ticket.is_winning(&bob, &dst);
+            let input = redeem_input(ticket, &bob, &dst);
+            // Only a winning ticket can be turned into a redemption.
+            assert_eq!(input.is_ok(), winning);
+            if let Ok(input) = input {
+                winners += 1;
+                assert_eq!(
+                    input[..4],
+                    eez_native::channels::IChannels::redeemTicketCall::SELECTOR
+                );
+            }
+        }
+        // About one in ten.
+        assert!((25..=80).contains(&winners), "{winners}");
+
         let announce = announce_input(&alice, 0).unwrap();
         assert_eq!(announce[..4], eez_native::token::IToken::sendCall::SELECTOR);
     }

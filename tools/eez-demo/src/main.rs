@@ -4,6 +4,7 @@ mod actions_log;
 mod amount;
 mod feed;
 mod keys;
+mod packets;
 mod plan;
 mod reads;
 mod rpc;
@@ -65,9 +66,15 @@ pub struct TrafficArgs {
     /// Number of HOPR nodes, the Anvil test accounts 0 onwards.
     #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(2..=19))]
     pub nodes: u8,
-    /// Time between two actions, in milliseconds.
-    #[arg(long, default_value_t = 2000)]
-    pub pace_ms: u64,
+    /// Simulated packets sent per second.
+    #[arg(long, default_value_t = 30)]
+    pub packets_per_sec: u32,
+    /// Expected payout of a ticket, in HOPR.
+    #[arg(long, default_value = "0.01")]
+    pub ticket_price: String,
+    /// Probability of a ticket to win. A winning ticket is worth the price divided by it.
+    #[arg(long, default_value_t = 0.1)]
+    pub win_prob: f64,
     /// Seed of the action selection.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,

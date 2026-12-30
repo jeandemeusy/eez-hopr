@@ -2,8 +2,19 @@
 
 A live demo of an EEZ L2 rollup that runs HOPR payment channels and proof of relay as native state. There is no indexer: the dashboard reads the state from the node through `hopr_*` and checks every state value against its storage proofs before showing it.
 
-- `traffic` keeps the chain busy: it funds and announces nodes (the Anvil development accounts), then opens and tops up channels, issues and redeems winning tickets built with `hopr-types` as hoprd builds them, and initiates, finalizes and reopens closures. It reads channel epochs and ticket indices from the chain, so it can be restarted at any time.
+- `traffic` keeps the chain busy: it funds and announces the nodes (the Anvil development accounts), opens, tops up and closes channels, and sends simulated packets over them. See the traffic model below.
 - `serve` is the dashboard: a verification pill, heads, the L1 commitment, the proof signer window, a channel graph (hover for balances), the nodes, the events and the generator's transactions, and a tamper switch.
+
+## Traffic model
+
+Packets are simulated off chain; only winning tickets reach the chain.
+
+- A packet goes from A to C directly, without a ticket, or through one relay B, which needs an open channel A to B with enough balance. A then issues B a ticket on that channel. About 70% of packets are relayed. Paths with two or more relays are not simulated.
+- A ticket is worth `ticket price / winning probability`, by default 0.01 / 10% = 0.1 HOPR. Tickets are built, signed and checked for a win with `hopr-types`, which decides as the contract does; a losing ticket is dropped.
+- Every ticket takes the next index of its channel, winning or not. The contract accepts any index at or above the channel's, and moves it past the redeemed one, so gaps are fine and winners are redeemed in issue order. A new channel epoch starts at zero. The indices of losing tickets are only kept in memory: after a restart they are used again, which the contract accepts, where hoprd persists them.
+- A relay redeems each winning ticket at once. A channel with a ticket waiting to be redeemed is not closed.
+
+`--packets-per-sec` (default 30, so about two redemptions per second), `--ticket-price` (HOPR) and `--win-prob` change the model.
 
 ## Run
 
@@ -28,7 +39,7 @@ Other endpoints:
 cargo run --release -- all \
   --l2 http://127.0.0.1:8545 --l1 http://127.0.0.1:8546 \
   --registry 0x… --commitment-slot 0x… --enclave my-enclave \
-  --listen 127.0.0.1:9000 --nodes 12 --pace-ms 1000 --seed 7
+  --listen 127.0.0.1:9000 --nodes 12 --packets-per-sec 60 --seed 7
 ```
 
 `--l2` and `--l1` also read `L2_RPC` and `L1_RPC`. `--enclave ""` skips the proof signer logs. The default commitment slot is that of rollup id 1. Run one traffic generator per chain: two would use the same accounts and nonces.
@@ -45,4 +56,4 @@ Not proven:
 - Which block is the head, and whether `safe` is what L1 settled.
 - Event logs, which drive the feed and the redeemed ticket count. A node can withhold them.
 - The proof signer window, parsed from its service logs.
-- The traffic generator's list of sent transactions.
+- The traffic generator's packets, tickets, winners and list of sent transactions.
