@@ -65,6 +65,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;padding:0 2
 .panel{background:var(--surface);border-radius:8px;display:flex;flex-direction:column;min-height:0;min-width:0}
 .panel>.head{display:flex;align-items:center;justify-content:space-between;gap:16px;height:40px;padding:0 16px;border-bottom:1px solid var(--line);flex:none}
 .hint{color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card>.head>span:last-child{color:var(--muted);font-size:12px;white-space:nowrap}
 
 .legend{display:flex;gap:16px;color:var(--muted);font-size:11px;white-space:nowrap}
 .legend b{display:inline-block;width:16px;height:2px;margin-right:6px;vertical-align:middle;background:var(--accent)}
@@ -84,7 +85,6 @@ svg.focus .arrow:not(.lit){opacity:.1}
 .edge.lit{stroke-opacity:.95}
 .amount{font-size:11px;fill:var(--text);text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;display:none;pointer-events:none}
 .amount.lit{display:block}
-.node{cursor:default}
 .node circle{fill:var(--raised);stroke:#343b4a;stroke-width:1}
 .node:hover circle{stroke:var(--accent)}
 .node text{text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
@@ -122,10 +122,83 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
 @keyframes in{from{background:#222941}}
 #actions li{grid-template-columns:8px 56px minmax(0,1fr) 88px}
 [hidden]{display:none!important}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--accent)}
+nav{display:flex;align-items:center;gap:24px;height:40px;padding:0 24px;border-bottom:1px solid var(--line);flex:none}
+nav>a{color:var(--muted);line-height:38px;border-bottom:2px solid transparent}
+nav>a.on{color:var(--text);border-bottom-color:var(--accent)}
+.search{position:relative;width:360px}
+.search input{width:100%;height:28px;padding:0 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);color:var(--text);font:inherit}
+.search input:focus,.filters input:focus,.filters select:focus{outline:1px solid var(--accent)}
+#hits{position:absolute;top:32px;right:0;left:0;z-index:10;background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:4px;display:flex;flex-direction:column}
+#hits>*{padding:4px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hits a:hover{background:var(--surface)}
+body.exploring .traffic{display:none}
+#view{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:0 24px 16px}
+#view>*{flex:none}
+#vbody{display:flex;flex-direction:column;gap:16px}
+#view>#vbody{flex:1 0 auto}
+.title{display:flex;align-items:baseline;gap:16px;min-height:28px}
+.title h2{font-size:18px;font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+.cols.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.card>.scroll{max-height:420px}
+.card.fill>.scroll{max-height:none}
+.kpis.auto{grid-template-columns:repeat(7,minmax(0,1fr))}
+table.data{table-layout:auto}
+table.data th:last-child,table.data td:last-child{text-align:left}
+table.data th,table.data td{height:28px}
+table.data tr[data-href]{cursor:pointer}
+table.data tr[data-href]:hover td{background:var(--raised)}
+table.data a{color:var(--text)}
+table.data a:hover{color:var(--accent)}
+.quiet,table.data a.quiet{color:var(--muted)}
+.to{font-style:normal;color:var(--faint);padding:0 6px}
+.facts{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px 16px;padding:12px 16px}
+.facts dt{color:var(--muted)}
+.facts dd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src{display:inline-block;font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;border:1px solid var(--line);color:var(--muted);text-transform:none;letter-spacing:0;vertical-align:1px;cursor:help}
+.src.v{color:var(--ok);border-color:#24503d}
+.src.l{color:var(--caution);border-color:#4f4327}
+.badge{display:inline-block;font-size:11px;line-height:16px;padding:0 8px;border-radius:8px;background:var(--raised);color:var(--muted)}
+.badge.redeemed{color:var(--ok)}
+.badge.pending{color:var(--caution)}
+.badge.failed,.badge.dropped{color:var(--bad)}
+.badge.none{color:var(--faint);background:none;padding:0}
+.filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.filters label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:11px}
+.filters select,.filters input:not([type=checkbox]){height:28px;min-width:128px;padding:0 8px;border-radius:8px;background:var(--surface);border:1px solid var(--line);color:var(--text);font:inherit;font-size:13px}
+.filters label.check{flex-direction:row;align-items:center;gap:8px;height:28px;font-size:13px}
+.filters>a{line-height:28px}
+.pager{display:flex;gap:16px;align-items:center;color:var(--muted);font-size:12px}
+.tabbar{display:flex;gap:4px}
+.tabbar a{padding:4px 12px;border-radius:8px;color:var(--muted)}
+.tabbar a.on{background:var(--surface);color:var(--text)}
+.tabbar b{font-weight:500;color:var(--text)}
+.chart{padding:12px 16px}
+.chart svg{width:100%;height:120px;display:block}
+.spark{fill:none;stroke:var(--accent);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.chart rect.all{fill:var(--accent);opacity:.45}
+.chart rect.won{fill:#fff}
+.axis{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin-top:4px}
+.pathgraph{width:100%;max-height:320px;padding:8px}
+.pathgraph .faint{fill:none;stroke:#2a3040}
+.pathgraph .lit{fill:none;stroke:var(--accent);stroke-width:3}
+.pathgraph .head-arrow{fill:var(--accent)}
+.pathgraph circle{fill:var(--raised);stroke:#343b4a}
+.pathgraph circle.on{stroke:var(--accent);stroke-width:2}
+.pathgraph text{fill:var(--muted);font-size:11px;text-anchor:middle}
+.pathgraph text.initial{fill:var(--text);font-weight:600}
+p.empty{padding:12px 16px;color:var(--muted)}
+p.pad{padding:0 16px 8px}
+.node{cursor:pointer}
+.hit{cursor:pointer}
+[data-href]{cursor:pointer}
 .stale{opacity:.45}
 
 @media(max-width:1600px){
-  main,header,#status{padding-left:16px;padding-right:16px}
+  main,header,#status,nav,#view{padding-left:16px;padding-right:16px}
+  .cols{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpi{padding:8px 12px}.kpi .value{font-size:20px}
   .legend .wide{display:none}
 }
@@ -134,7 +207,8 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
   body{display:block}
   header{flex-wrap:wrap;height:auto;padding-top:8px;padding-bottom:8px}
   .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .grid{grid-template-columns:minmax(0,1fr)}
+  .grid,.cols,.cols.two{grid-template-columns:minmax(0,1fr)}
+  .kpis.auto{grid-template-columns:repeat(4,minmax(0,1fr))}
   #graphPanel{height:480px;flex:none}
   #side{height:480px}
 }
@@ -156,8 +230,20 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
     <span class="tip">Corrupt one storage proof before verification to show that the check is real</span>
   </button>
 </header>
+<nav>
+  <a href="#/" data-nav="">Overview</a>
+  <a href="#/accounts" data-nav="accounts">Accounts</a>
+  <a href="#/channels" data-nav="channels">Channels</a>
+  <a href="#/packets" data-nav="packets">Packets</a>
+  <a href="#/tickets" data-nav="tickets">Tickets</a>
+  <a href="#/path" data-nav="path">Paths</a>
+  <span class="spacer"></span>
+  <span class="hint"><span class="src v">verified</span> storage proofs <span class="src l">logs</span> not proven <span class="src s">simulated</span> off chain</span>
+  <div class="search"><input id="search" type="search" placeholder="Name, address, key id, channel, packet or tx hash" autocomplete="off" spellcheck="false" aria-label="Search"><div id="hits" hidden></div></div>
+</nav>
 <div id="status"><span id="params"></span><span id="statusText">Connecting…</span></div>
-<main>
+<div id="view" hidden></div>
+<main id="home">
   <section class="kpis">
     <div class="kpi"><div class="label">L2 head</div><div class="value" id="head">–</div><div class="sub">as the node reports</div></div>
     <div class="kpi"><div class="label">Settled on L1</div><div class="value" id="safe">–</div><div class="sub" id="safeSub"></div></div>
@@ -180,7 +266,7 @@ th:last-child,td:last-child{padding-right:16px;text-align:right}
         <div id="graphBox"><svg id="graph"></svg></div>
       </section>
       <section class="panel state" id="nodesPanel">
-        <div class="head"><span class="label">Nodes</span><span class="hint">click an address or key to copy</span></div>
+        <div class="head"><span class="label">Nodes</span><span class="hint">click a node for its account, an address or key to copy</span></div>
         <div class="scroll"><table>
           <colgroup><col style="width:56px"><col style="width:14%"><col style="width:19%"><col style="width:19%"><col><col style="width:18%"></colgroup>
           <thead><tr><th>ID</th><th>Node</th><th>Address</th><th>Packet key</th><th>Multiaddress</th><th>HOPR</th></tr></thead>
@@ -275,6 +361,7 @@ function drawGraph() {
       d = {g, initial: el("text", {class:"initial", y:5}, g), name: el("text", {class:"name", y:R + 14}, g), id: el("text", {class:"id", y:R + 26}, g)};
       g.onmouseenter = () => { hover = node.keyId; focus(); };
       g.onmouseleave = () => { hover = null; focus(); };
+      g.onclick = () => location.hash = `#/account/${node.address.toLowerCase()}`;
       dots.set(node.keyId, d);
     }
     d.g.setAttribute("transform", `translate(${pos.get(node.keyId)})`);
@@ -295,6 +382,7 @@ function drawGraph() {
       e.title = el("title", {}, e.hit);
       e.hit.onmouseenter = () => { hover = c.id; focus(); };
       e.hit.onmouseleave = () => { hover = null; focus(); };
+      e.hit.onclick = () => location.hash = `#/channel/${c.id}`;
       edges.set(c.id, e);
     }
     const {from, to, mx, my, d} = curve(a, b);
@@ -367,18 +455,18 @@ function drawTraffic(s) {
     }
     lastBatch = id;
   }
-  for (const b of s.batches) history.set(`${b.run}/${b.seq}`, {at: b.at, kind: "announce", text: `${b.sent} packets · ${b.relayed} relayed · ${b.winning} winning ticket${b.winning === 1 ? "" : "s"}`});
-  for (const a of s.actions) history.set(a.tx, {at: a.at, kind: a.ok ? (a.text.includes("redeems") ? "redeem" : "fund") : "closure", text: a.text + (a.ok ? "" : " (reverted)"), block: a.block, tx: a.tx});
+  for (const b of s.batches) history.set(`${b.run}/${b.seq}`, {at: b.at, kind: "announce", href: "#/packets", text: `${b.sent} packets · ${b.relayed} relayed · ${b.winning} winning ticket${b.winning === 1 ? "" : "s"}`});
+  for (const a of s.actions) history.set(a.tx, {at: a.at, kind: a.ok ? (a.text.includes("redeems") ? "redeem" : "fund") : "closure", text: a.text + (a.ok ? "" : " (reverted)"), href: `#/tx/${a.tx}`, tx: a.tx});
   const rows = [...history.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, 60);
   history.clear();
   for (const [k, v] of rows) history.set(k, v);
-  put("actions", rows.map(([, r]) => `<li class="${r.kind}" title="${r.block ? "block " + r.block + ": " : ""}${esc(r.text)}"><span class="dot"></span><span class="time" data-at="${r.at}"></span><span class="text">${esc(r.text)}</span>${r.tx ? copy(esc(r.tx)) : "<span></span>"}</li>`).join("") || `<li class="empty">no traffic yet</li>`);
+  put("actions", rows.map(([, r]) => `<li data-href="${esc(r.href)}" class="${r.kind}" title="${esc(r.text)}"><span class="dot"></span><span class="time" data-at="${r.at}"></span><span class="text">${esc(r.text)}</span>${r.tx ? copy(esc(r.tx)) : "<span></span>"}</li>`).join("") || `<li class="empty">no traffic yet</li>`);
 }
 
 function drawFeed(items) {
   const key = i => i.tx + i.text;
   const fresh = new Set(primed ? items.filter(i => !seen.has(key(i))) : []);
-  put("feed", items.map(i => `<li class="${esc(i.kind)}${fresh.has(i) ? " new" : ""}" title="${esc(i.text)}"><span class="dot"></span><span class="time" data-at="${Number(i.at) || 0}"></span><span class="block">${i.block}</span><span class="text">${esc(i.text)}</span></li>`).join("") || `<li class="empty">no events yet</li>`);
+  put("feed", items.map(i => `<li${i.channel ? ` data-href="#/channel/${esc(i.channel)}"` : ""} class="${esc(i.kind)}${fresh.has(i) ? " new" : ""}" title="${esc(i.text)}"><span class="dot"></span><span class="time" data-at="${Number(i.at) || 0}"></span><span class="block">${i.block}</span><span class="text">${esc(i.text)}</span></li>`).join("") || `<li class="empty">no events yet</li>`);
   for (const i of items) seen.add(key(i));
   for (const i of fresh) {
     const e = i.kind === "redeem" && edges.get(i.channel);
@@ -387,7 +475,7 @@ function drawFeed(items) {
   if (items.length) primed = true;
 }
 
-const copy = v => `<span class="mono copy" data-copy="${v}" title="${v}">${short(v)}</span>`;
+const copy = (v, full = false) => `<span class="mono copy" data-copy="${v}"${full ? " data-full" : ""} title="${v}">${full ? v : short(v)}</span>`;
 
 function render(s) {
   const v = s.verified, tiers = {latest:"latest", safe:"safe", l1:"L1-committed"};
@@ -438,10 +526,11 @@ function render(s) {
     $("lockedSub").textContent = v.escrowMatches ? "matches contract balance" : `contract holds ${num(v.escrow)}`;
     verified = v;
     drawGraph();
-    put("nodes", v.nodes.map(n => `<tr><td class="muted">${n.keyId}</td><td>${esc(n.name)}</td><td>${copy(n.address)}</td><td>${copy(n.packetKey)}</td><td class="mono muted" title="${esc(n.multiaddr ?? "")}">${esc(n.multiaddr ?? "none")}</td><td>${num(n.balance)}</td></tr>`).join(""));
+    put("nodes", v.nodes.map(n => `<tr data-href="#/account/${n.address.toLowerCase()}"><td class="muted">${n.keyId}</td><td>${esc(n.name)}</td><td>${copy(n.address)}</td><td>${copy(n.packetKey)}</td><td class="mono muted" title="${esc(n.multiaddr ?? "")}">${esc(n.multiaddr ?? "none")}</td><td>${num(n.balance)}</td></tr>`).join(""));
   }
   drawFeed(s.feed);
   drawTraffic(s);
+  window.onState?.(s);
   document.querySelectorAll("[data-at]").forEach(e => e.textContent = ago(Number(e.dataset.at)));
 }
 
@@ -459,7 +548,8 @@ document.addEventListener("click", e => {
   if (!value) return;
   navigator.clipboard.writeText(value);
   e.target.textContent = "copied";
-  setTimeout(() => e.target.textContent = short(value), 800);
+  const full = "full" in e.target.dataset;
+  setTimeout(() => e.target.textContent = full ? value : short(value), 800);
 });
 
 async function poll() {
@@ -477,5 +567,6 @@ async function poll() {
 }
 poll();
 </script>
+<script src="/explore.js"></script>
 </body>
 </html>

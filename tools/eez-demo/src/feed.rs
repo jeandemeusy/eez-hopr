@@ -44,6 +44,23 @@ pub enum Kind {
     Closed,
     Announce,
     Transfer,
+    /// A redemption credited to the reverse channel. Kept in the history, not in the feed.
+    Credit,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Fund => "fund",
+            Self::Redeem => "redeem",
+            Self::Closure => "closure",
+            Self::Closed => "closed",
+            Self::Announce => "announce",
+            Self::Transfer => "transfer",
+            Self::Credit => "credit",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -56,9 +73,22 @@ pub struct Item {
     pub kind: Kind,
     pub text: String,
     pub channel: Option<B256>,
-    /// What a redemption paid out.
+    /// The parties of the channel, or of a transfer.
+    #[serde(skip)]
+    pub source: Option<Address>,
+    #[serde(skip)]
+    pub destination: Option<Address>,
+    /// Channel epoch and, for a redemption, the index of the redeemed ticket.
+    #[serde(skip)]
+    pub epoch: Option<u32>,
+    #[serde(skip)]
+    pub ticket_index: Option<u64>,
+    /// HOPR moved, in wei.
     #[serde(skip)]
     pub paid: Option<U256>,
+    /// HOPR in the channel afterwards, in wei.
+    #[serde(skip)]
+    pub balance: Option<U256>,
 }
 
 /// What earlier logs told about channels, needed to turn new channel words into amounts.
@@ -121,16 +151,19 @@ impl Book {
             let Some(&signature) = log.topics.first() else {
                 continue;
             };
-            let mut push = |kind, channel, text, paid| {
-                items.push(Item {
-                    block: log.block_number.to(),
-                    at: log.block_timestamp.map(|t| t.to()),
-                    tx: log.transaction_hash,
-                    kind,
-                    text,
-                    channel,
-                    paid,
-                });
+            let item = |kind, channel, text| Item {
+                block: log.block_number.to(),
+                at: log.block_timestamp.map(|t| t.to()),
+                tx: log.transaction_hash,
+                kind,
+                text,
+                channel,
+                source: None,
+                destination: None,
+                epoch: None,
+                ticket_index: None,
+                paid: None,
+                balance: None,
             };
             macro_rules! decode {
                 ($event:ty) => {
@@ -148,27 +181,32 @@ impl Book {
             } else if signature == ChannelBalanceIncreased::SIGNATURE_HASH {
                 let e = decode!(ChannelBalanceIncreased);
                 let (state, before) = self.update(e.channelId, e.channel);
-                // A redemption credits the reverse channel.
-                if redeems {
-                    continue;
-                }
+                let added = state.balance.saturating_sub(before);
                 let (source, destination) = self.parties(e.channelId);
-                let amount = hopr(U256::from(state.balance.saturating_sub(before)));
-                if opens {
-                    push(
+                let amount = hopr(U256::from(added));
+                // A redemption credits the reverse channel.
+                let (kind, text) = if redeems {
+                    (
+                        Kind::Credit,
+                        format!("{amount} HOPR credited to the channel {source} → {destination}"),
+                    )
+                } else if opens {
+                    (
                         Kind::Open,
-                        Some(e.channelId),
                         format!("{source} opened a channel to {destination} with {amount} HOPR"),
-                        None,
-                    );
+                    )
                 } else {
-                    push(
+                    (
                         Kind::Fund,
-                        Some(e.channelId),
                         format!("{source} added {amount} HOPR to the channel to {destination}"),
-                        None,
-                    );
-                }
+                    )
+                };
+                items.push(Item {
+                    epoch: Some(state.epoch),
+                    paid: Some(U256::from(added)),
+                    balance: Some(U256::from(state.balance)),
+                    ..item(kind, Some(e.channelId), text)
+                });
             } else if signature == ChannelBalanceDecreased::SIGNATURE_HASH {
                 let e = decode!(ChannelBalanceDecreased);
                 let known = self.balances.contains_key(&e.channelId);
@@ -180,83 +218,105 @@ impl Book {
                 let e = decode!(TicketRedeemed);
                 let (state, _) = self.update(e.channelId, e.channel);
                 let (source, destination) = self.parties(e.channelId);
-                let amount = spent.get(&e.channelId).map_or_else(
-                    || "a".to_owned(),
-                    |wei| format!("a {} HOPR", hopr(U256::from(*wei))),
-                );
-                push(
-                    Kind::Redeem,
-                    Some(e.channelId),
-                    format!(
-                        "{destination} redeemed {amount} ticket #{} from {source}",
-                        state.ticket_index.saturating_sub(1)
-                    ),
-                    spent.get(&e.channelId).map(|wei| U256::from(*wei)),
-                );
+                let paid = spent.get(&e.channelId).map(|wei| U256::from(*wei));
+                let amount =
+                    paid.map_or_else(|| "a".to_owned(), |wei| format!("a {} HOPR", hopr(wei)));
+                let index = state.ticket_index.saturating_sub(1);
+                items.push(Item {
+                    epoch: Some(state.epoch),
+                    ticket_index: Some(index),
+                    paid,
+                    balance: Some(U256::from(state.balance)),
+                    ..item(
+                        Kind::Redeem,
+                        Some(e.channelId),
+                        format!("{destination} redeemed {amount} ticket #{index} from {source}"),
+                    )
+                });
             } else if signature == OutgoingChannelClosureInitiated::SIGNATURE_HASH {
                 let e = decode!(OutgoingChannelClosureInitiated);
-                self.update(e.channelId, e.channel);
+                let (state, _) = self.update(e.channelId, e.channel);
                 let (source, destination) = self.parties(e.channelId);
-                push(
-                    Kind::Closure,
-                    Some(e.channelId),
-                    format!("{source} started closing the channel to {destination}"),
-                    None,
-                );
+                items.push(Item {
+                    epoch: Some(state.epoch),
+                    balance: Some(U256::from(state.balance)),
+                    ..item(
+                        Kind::Closure,
+                        Some(e.channelId),
+                        format!("{source} started closing the channel to {destination}"),
+                    )
+                });
             } else if signature == ChannelClosed::SIGNATURE_HASH {
                 let e = decode!(ChannelClosed);
-                let (_, before) = self.update(e.channelId, e.channel);
+                let (state, before) = self.update(e.channelId, e.channel);
                 let (source, destination) = self.parties(e.channelId);
-                push(
-                    Kind::Closed,
-                    Some(e.channelId),
-                    format!(
-                        "channel {source} → {destination} closed, {} HOPR returned",
-                        hopr(U256::from(before))
-                    ),
-                    None,
-                );
+                items.push(Item {
+                    epoch: Some(state.epoch),
+                    paid: Some(U256::from(before)),
+                    balance: Some(U256::from(state.balance)),
+                    ..item(
+                        Kind::Closed,
+                        Some(e.channelId),
+                        format!(
+                            "channel {source} → {destination} closed, {} HOPR returned",
+                            hopr(U256::from(before))
+                        ),
+                    )
+                });
             } else if signature == KeyBinding::SIGNATURE_HASH {
                 let e = decode!(KeyBinding);
-                push(
-                    Kind::Announce,
-                    None,
-                    format!(
-                        "{} bound a packet key as key id #{}",
-                        self.name(e.chain_key),
-                        e.key_id
-                    ),
-                    None,
-                );
+                let name = self.name(e.chain_key);
+                items.push(Item {
+                    source: Some(e.chain_key),
+                    ..item(
+                        Kind::Announce,
+                        None,
+                        format!("{name} bound a packet key as key id #{}", e.key_id),
+                    )
+                });
             } else if signature == AddressAnnouncement::SIGNATURE_HASH {
                 let e = decode!(AddressAnnouncement);
-                push(
-                    Kind::Announce,
-                    None,
-                    format!("{} announced {}", self.name(e.node), e.baseMultiaddr),
-                    None,
-                );
+                let name = self.name(e.node);
+                items.push(Item {
+                    source: Some(e.node),
+                    ..item(
+                        Kind::Announce,
+                        None,
+                        format!("{name} announced {}", e.baseMultiaddr),
+                    )
+                });
             } else if signature == RevokeAnnouncement::SIGNATURE_HASH {
                 let e = decode!(RevokeAnnouncement);
-                push(
-                    Kind::Announce,
-                    None,
-                    format!("{} revoked its announcement", self.name(e.node)),
-                    None,
-                );
+                let name = self.name(e.node);
+                items.push(Item {
+                    source: Some(e.node),
+                    ..item(
+                        Kind::Announce,
+                        None,
+                        format!("{name} revoked its announcement"),
+                    )
+                });
             } else if signature == Transfer::SIGNATURE_HASH && !internal {
                 let e = decode!(Transfer);
-                push(
-                    Kind::Transfer,
-                    None,
-                    format!(
-                        "{} sent {} HOPR to {}",
-                        self.name(e.from),
-                        hopr(e.value),
-                        self.name(e.to)
-                    ),
-                    None,
+                let text = format!(
+                    "{} sent {} HOPR to {}",
+                    self.name(e.from),
+                    hopr(e.value),
+                    self.name(e.to)
                 );
+                items.push(Item {
+                    source: Some(e.from),
+                    destination: Some(e.to),
+                    paid: Some(e.value),
+                    ..item(Kind::Transfer, None, text)
+                });
+            }
+        }
+        for item in &mut items {
+            if let Some(&(source, destination)) = item.channel.and_then(|id| self.parties.get(&id))
+            {
+                item.source = Some(source);
+                item.destination = Some(destination);
             }
         }
         items

@@ -3,6 +3,7 @@
 mod actions_log;
 mod amount;
 mod chain;
+mod explore;
 mod feed;
 mod keys;
 mod packets;
@@ -11,6 +12,7 @@ mod reads;
 mod rpc;
 mod serve;
 mod signer_log;
+mod store;
 mod traffic;
 
 use std::{net::SocketAddr, path::PathBuf};
@@ -63,6 +65,9 @@ pub struct Common {
     /// File the traffic generator appends its actions to and the dashboard reads.
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../work/logs/eez-demo-actions.jsonl"))]
     pub actions_log: PathBuf,
+    /// Database of packets and events, which the explorer shows. Delete it for a new devnet.
+    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../work/logs/eez-demo.db"))]
+    pub db: PathBuf,
 }
 
 #[derive(Args, Clone)]
@@ -82,6 +87,9 @@ pub struct TrafficArgs {
     /// Seed of the action selection.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
+    /// Packets the explorer keeps, the latest ones.
+    #[arg(long, default_value_t = 200_000)]
+    pub keep_packets: u32,
 }
 
 #[derive(Args, Clone)]

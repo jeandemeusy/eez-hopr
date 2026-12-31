@@ -25,10 +25,13 @@ use eez_hopr_rpc::types::ChannelStatus;
 use eez_native::{
     ANNOUNCEMENTS_ADDRESS, CHANNELS_ADDRESS, TOKEN_ADDRESS,
     announcements::KEY_BINDING_FEE,
-    channels::IChannels::{
-        closeIncomingChannelCall, finalizeOutgoingChannelClosureCall, fundChannelCall,
-        initiateOutgoingChannelClosureCall, updateDomainSeparatorCall,
-        updateLedgerDomainSeparatorCall,
+    channels::{
+        IChannels::{
+            closeIncomingChannelCall, finalizeOutgoingChannelClosureCall, fundChannelCall,
+            initiateOutgoingChannelClosureCall, updateDomainSeparatorCall,
+            updateLedgerDomainSeparatorCall,
+        },
+        channel_id,
     },
     token::IToken::transferCall,
 };
@@ -52,6 +55,7 @@ use crate::{
     packets::{Book, Pair, TicketParams},
     plan::{Action, Channel, NODE_FUNDS, World},
     reads::{self, Info, Snapshot},
+    store::{NewPacket, State, Store, Ticket},
 };
 
 /// Unused gas is not charged, so one limit covers every call.
@@ -85,11 +89,13 @@ struct Winner {
     epoch: u32,
     index: u64,
     input: Bytes,
+    /// The packet it came with.
+    packet: i64,
 }
 
 /// What a sent transaction is for.
 enum Purpose {
-    Redeem(Pair),
+    Redeem(Pair, i64),
     /// A change of the channels, and the channel it closes.
     Change(Option<Pair>),
 }
@@ -121,6 +127,8 @@ struct Generator {
     /// Unix milliseconds of the start.
     run: u64,
     second: u64,
+    store: Store,
+    keep_packets: u32,
 }
 
 fn unix_millis() -> Result<u64> {
@@ -319,7 +327,15 @@ impl Generator {
                 continue;
             }
             match tx.purpose {
-                Purpose::Redeem(pair) => self.book.settled(pair, self.params.value),
+                Purpose::Redeem(pair, packet) => {
+                    self.book.settled(pair, self.params.value);
+                    let state = match ok {
+                        Some(true) => State::Redeemed,
+                        Some(false) => State::Failed,
+                        None => State::Dropped,
+                    };
+                    self.store.set_state(packet, state, None)?;
+                }
                 Purpose::Change(Some(pair)) => self.book.hold(pair, false),
                 Purpose::Change(None) => {}
             }
@@ -339,7 +355,8 @@ impl Generator {
     /// channel ascending. A ticket that cannot be sent stays for the next second.
     async fn redeem(&mut self) -> Result<()> {
         while let Some(winner) = self.winners.front() {
-            let (pair, epoch, index) = (winner.pair, winner.epoch, winner.index);
+            let (pair, epoch, index, packet) =
+                (winner.pair, winner.epoch, winner.index, winner.packet);
             let input = winner.input.clone();
             let (source, relay) = pair;
             let text = format!(
@@ -353,15 +370,17 @@ impl Generator {
                     .submit(relay, CHANNELS_ADDRESS, input)
                     .await
                     .map_err(|error| anyhow!("{text}: {error:#}"))?;
+                self.store.set_state(packet, State::Pending, Some(&id))?;
                 self.in_flight.push(InFlight {
                     id,
                     text,
                     sent: Instant::now(),
-                    purpose: Purpose::Redeem(pair),
+                    purpose: Purpose::Redeem(pair, packet),
                 });
             } else {
                 eprintln!("dropped: {text}, the channel no longer takes it");
                 self.book.settled(pair, self.params.value);
+                self.store.set_state(packet, State::Dropped, None)?;
             }
             self.winners.pop_front();
         }
@@ -369,15 +388,20 @@ impl Generator {
     }
 
     /// Sends one second of packets and keeps the winning tickets of the relays.
-    fn send_packets(&mut self, domain_separator: B256) -> Result<()> {
+    fn send_packets(&mut self, domain_separator: B256, block: u64) -> Result<()> {
         let domain_separator = Hash::from(domain_separator.0);
         let (mut relayed, mut winning) = (0, 0);
         let mut sample = Vec::new();
-        for i in 0..self.packets_per_sec {
+        let mut packets = Vec::new();
+        // The packets with a winning ticket, by their place in `packets`.
+        let mut won_at = Vec::new();
+        let at = unix_millis()?;
+        for _ in 0..self.packets_per_sec {
             let path = self
                 .book
                 .path(self.nodes.len(), &self.params, &mut self.rng);
             let mut won = false;
+            let mut issued = None;
             if let Some(relay) = path.relay {
                 let pair = (path.source, relay);
                 let (index, epoch) = self.book.issue(pair).context("relay without a channel")?;
@@ -392,6 +416,15 @@ impl Generator {
                     &mut self.rng,
                 )?;
                 won = ticket.is_winning(&relay_key, &domain_separator);
+                issued = Some(Ticket {
+                    channel: channel_id(
+                        self.nodes[path.source].address(),
+                        self.nodes[relay].address(),
+                    ),
+                    epoch,
+                    index,
+                    value: self.params.value,
+                });
                 if won {
                     self.book.won(pair, self.params.value);
                     self.winners.push_back(Winner {
@@ -399,23 +432,45 @@ impl Generator {
                         epoch,
                         index,
                         input: redeem_input(ticket, &relay_key, &domain_separator)?,
+                        // Set once the packets are stored.
+                        packet: 0,
                     });
+                    won_at.push(packets.len());
                 }
                 relayed += 1;
                 winning += u32::from(won);
             }
-            // Evenly spread over the second, and every winner.
-            let step = (self.packets_per_sec as usize / SAMPLE).max(1);
-            if won || (i as usize).is_multiple_of(step) {
+            packets.push(NewPacket {
+                at,
+                block,
+                sender: self.nodes[path.source].address(),
+                relay: path.relay.map(|node| self.nodes[node].address()),
+                recipient: self.nodes[path.destination].address(),
+                ticket: issued,
+                winning: won,
+            });
+        }
+        let ids = self.store.add_packets(&packets)?;
+        let new = self.winners.len() - won_at.len();
+        for (winner, &place) in self.winners.iter_mut().skip(new).zip(&won_at) {
+            winner.packet = ids[place];
+        }
+        // Evenly spread over the second, and every winner.
+        let step = (self.packets_per_sec as usize / SAMPLE).max(1);
+        for (i, (packet, &id)) in packets.iter().zip(&ids).enumerate() {
+            if packet.winning || i.is_multiple_of(step) {
                 sample.push(Packet {
-                    path: [Some(path.source), path.relay, Some(path.destination)]
+                    id,
+                    path: [Some(packet.sender), packet.relay, Some(packet.recipient)]
                         .into_iter()
                         .flatten()
-                        .map(|node| self.nodes[node].address())
                         .collect(),
-                    winning: won,
+                    winning: packet.winning,
                 });
             }
+        }
+        if self.second.is_multiple_of(10) {
+            self.store.prune(self.keep_packets)?;
         }
         self.totals.direct += u64::from(self.packets_per_sec - relayed);
         self.totals.relayed += u64::from(relayed);
@@ -425,7 +480,7 @@ impl Generator {
             + self
                 .in_flight
                 .iter()
-                .filter(|t| matches!(t.purpose, Purpose::Redeem(_)))
+                .filter(|t| matches!(t.purpose, Purpose::Redeem(..)))
                 .count();
         if self.second.is_multiple_of(10) {
             let t = self.totals;
@@ -451,6 +506,24 @@ impl Generator {
                 sample,
             }),
         )
+    }
+
+    /// Continues the ticket indices of the stored packets.
+    fn resume(&mut self, used: &[(B256, u32, u64)]) {
+        let pairs = self.nodes.len();
+        for source in 0..pairs {
+            for destination in 0..pairs {
+                let id = channel_id(
+                    self.nodes[source].address(),
+                    self.nodes[destination].address(),
+                );
+                for &(channel, epoch, next) in used {
+                    if channel == id {
+                        self.book.resume((source, destination), epoch, next);
+                    }
+                }
+            }
+        }
     }
 
     /// Sets the domain separators, funds the nodes and announces them. Skips what exists.
@@ -654,7 +727,7 @@ impl Generator {
         if !changing && (few_open || self.second.is_multiple_of(CHANGE_EVERY)) {
             self.change_channels(&world).await?;
         }
-        self.send_packets(snapshot.info.domain_separator)?;
+        self.send_packets(snapshot.info.domain_separator, snapshot.info.number)?;
         self.redeem().await
     }
 }
@@ -681,6 +754,9 @@ pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
         eprintln!("waiting for the L2 node: {error}");
         sleep(Duration::from_secs(2)).await;
     }
+    let store = Store::open(&common.db)?;
+    store.drop_pending()?;
+    let resume = store.next_indices()?;
     let mut generator = Generator {
         client,
         chain_id: common.chain_id,
@@ -698,7 +774,10 @@ pub async fn run(common: Common, args: TrafficArgs) -> Result<()> {
         totals: Totals::default(),
         run: unix_millis()?,
         second: 0,
+        store,
+        keep_packets: args.keep_packets,
     };
+    generator.resume(&resume);
     println!(
         "ticket price {} HOPR, winning probability {}, winning ticket {} HOPR, {} packets/s",
         hopr(U256::from(params.price)),

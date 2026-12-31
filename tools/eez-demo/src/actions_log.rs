@@ -62,6 +62,8 @@ pub struct Totals {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Packet {
+    /// Its id in the packet store.
+    pub id: i64,
     /// Sender, relay if any, destination.
     pub path: Vec<Address>,
     /// Whether the ticket of the relay won.

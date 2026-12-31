@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use axum::{
     Json, Router,
     extract::State,
-    http::StatusCode,
+    http::{StatusCode, header::CONTENT_TYPE},
     response::Html,
     routing::{get, post},
 };
@@ -31,14 +31,17 @@ use crate::{
     actions_log::{self, Batch, Tx},
     amount::hopr,
     chain,
+    explore::{self, Explorer},
     feed::{Book, Item, Kind, Log},
     keys,
     reads::{self, Snapshot, Stats},
     rpc::Rpc,
     signer_log::{self, Window},
+    store::Store,
 };
 
 const PAGE: &str = include_str!("page.html");
+const SCRIPT: &str = include_str!("explore.js");
 /// Feed items kept.
 const FEED: usize = 40;
 /// Blocks asked for per log request.
@@ -380,7 +383,12 @@ async fn state_loop(
 }
 
 /// Follows the logs of the native contracts, from the first block to have the whole history.
-async fn feed_loop(app: Arc<App>, l2: Rpc, names: Vec<(Address, &'static str)>) {
+async fn feed_loop(
+    app: Arc<App>,
+    l2: Rpc,
+    names: Vec<(Address, &'static str)>,
+    store: Arc<Mutex<Store>>,
+) {
     let mut book = Book::new(names);
     let mut next = 0;
     let mut start = None;
@@ -402,7 +410,13 @@ async fn feed_loop(app: Arc<App>, l2: Rpc, names: Vec<(Address, &'static str)>) 
                     }]),
                 )
                 .await?;
-            let items = book.read(&logs);
+            let mut items = book.read(&logs);
+            store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .add_events(&items)?;
+            // Part of the history of a channel, not a line of its own.
+            items.retain(|i| i.kind != Kind::Credit);
             next = to + 1;
             app.update(|v| {
                 for item in items
@@ -524,8 +538,14 @@ pub async fn run(common: Common, args: ServeArgs) -> Result<()> {
     let app = Arc::new(App {
         view: Mutex::default(),
         settings: Mutex::default(),
-        actions_log: common.actions_log,
+        actions_log: common.actions_log.clone(),
     });
+
+    let store = Store::open(&common.db)?;
+    // Read again from the first block.
+    store.clear_events()?;
+    let store = Arc::new(Mutex::new(store));
+    let explorer = Explorer::new(store.clone(), chain::client(&common, BlockTag::Latest)?);
 
     let listener = TcpListener::bind(args.listen)
         .await
@@ -536,7 +556,7 @@ pub async fn run(common: Common, args: ServeArgs) -> Result<()> {
         common.chain_id,
         names.clone(),
     ));
-    tokio::spawn(feed_loop(app.clone(), l2.clone(), names));
+    tokio::spawn(feed_loop(app.clone(), l2.clone(), names, store));
     tokio::spawn(l1_loop(app.clone(), l1, l2, registry, slot));
     if !args.enclave.is_empty() {
         tokio::spawn(signer_loop(app.clone(), args.enclave));
@@ -547,7 +567,12 @@ pub async fn run(common: Common, args: ServeArgs) -> Result<()> {
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/state", get(state))
         .route("/api/settings", post(change))
-        .with_state(app);
+        .route(
+            "/explore.js",
+            get(|| async { ([(CONTENT_TYPE, "text/javascript")], SCRIPT) }),
+        )
+        .with_state(app)
+        .merge(explore::router(explorer));
     axum::serve(listener, router).await?;
     Ok(())
 }

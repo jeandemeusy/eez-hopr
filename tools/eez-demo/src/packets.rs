@@ -72,9 +72,16 @@ struct Ledger {
 #[derive(Debug, Default)]
 pub struct Book {
     channels: HashMap<Pair, Ledger>,
+    /// Indices that earlier runs used, by channel and epoch.
+    floors: HashMap<(Pair, u32), u64>,
 }
 
 impl Book {
+    /// Continues after the indices an earlier run used, from the next call of [`Book::sync`].
+    pub fn resume(&mut self, pair: Pair, epoch: u32, next_index: u64) {
+        self.floors.insert((pair, epoch), next_index);
+    }
+
     /// Takes over the chain state. A new epoch starts the indices again.
     pub fn sync(&mut self, channels: &[Channel]) {
         for c in channels {
@@ -89,7 +96,11 @@ impl Book {
             ledger.open = c.status == ChannelStatus::Open;
             ledger.balance = c.balance;
             ledger.chain_index = c.ticket_index;
-            ledger.next_index = ledger.next_index.max(c.ticket_index);
+            let floor = self.floors.get(&((c.source, c.destination), c.epoch));
+            ledger.next_index = ledger
+                .next_index
+                .max(c.ticket_index)
+                .max(floor.copied().unwrap_or_default());
         }
     }
 
@@ -267,5 +278,18 @@ mod tests {
         assert!(!book.redeemable((0, 1), 1, 6));
         assert_eq!(book.issue((0, 1)), Some((0, 2)));
         assert_eq!(book.issue((1, 0)), None);
+    }
+
+    #[test]
+    fn continues_the_indices_of_an_earlier_run() {
+        let mut book = Book::default();
+        book.resume((0, 1), 1, 7);
+        book.sync(&[channel(0, 1, HOPR)]);
+        assert_eq!(book.issue((0, 1)), Some((7, 1)));
+        // A new epoch starts again.
+        let mut reopened = channel(0, 1, HOPR);
+        reopened.epoch = 2;
+        book.sync(&[reopened]);
+        assert_eq!(book.issue((0, 1)), Some((0, 2)));
     }
 }
