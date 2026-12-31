@@ -59,7 +59,7 @@ cargo run --release -- serve
 
 Then open <http://127.0.0.1:8090>.
 
-It needs a devnet with the native contracts, `eez-rollup0.worktrees/hopr-rpc` next to this directory's repository (`../../repos/`) and the `blokli-client.worktrees/eez-rpc-backend` checkout next to the workspace (`../../../`). `kurtosis` has to be on the `PATH` for the proof signer tile.
+It needs a devnet with the native contracts (`work/demo.sh up` starts one). blokli-client and the eez-rollup0 crates are git dependencies pinned to commits. `kurtosis` has to be on the `PATH` for the proof signer tile.
 
 Other endpoints:
 
