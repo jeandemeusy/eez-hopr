@@ -24,20 +24,20 @@ eyre               = "0.6"
 hex                = "0.4"
 serde              = { version = "1", features = ["derive"] }
 serde_json         = "1"
-eez-primitives = { path = "../../repos/eez-rollup0/crates/eez-primitives", features = ["revm"] }
+eez-primitives = { path = "../../vendor/eez-rollup0/crates/eez-primitives", features = ["revm"] }
 # `eez-prover-evm` under another key: cargo loads path dependencies in key order and
 # caches workspace roots, so this has to load before any crate of eez-rollup0's root
 # workspace. Otherwise its `workspace = true` entries resolve against the wrong root.
-eez-l2-evm = { package = "eez-prover-evm", path = "../../repos/eez-rollup0/provers/stateless-ecdsa/crates/eez-prover-evm" }
+eez-l2-evm = { package = "eez-prover-evm", path = "../../vendor/eez-rollup0/provers/stateless-ecdsa/crates/eez-prover-evm" }
 eez-zk-lib = { path = "lib" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
 sp1-build = "6.10.0"
 sp1-sdk = { version = "6.10.0", features = ["blocking"] }
 sp1-zkvm = "6.10.0"
 
-# eez-prover-evm names eez-primitives by git revision; use the local crate everywhere.
+# eez-prover-evm names eez-primitives by git revision; use the submodule's crate everywhere.
 [patch."https://github.com/eez-association/eez-rollup0"]
-eez-primitives = { path = "../../repos/eez-rollup0/crates/eez-primitives" }
+eez-primitives = { path = "../../vendor/eez-rollup0/crates/eez-primitives" }
 
 # SP1 precompile patches, and a stand-in for `quanta`. They only change behaviour on the zkVM target.
 [patch.crates-io]
