@@ -7,8 +7,8 @@ set -euo pipefail
 : "${L2:?set L2 to the devnet L2 RPC URL}"
 CAST="${CAST:-cast}"
 export FOUNDRY_DISABLE_NIGHTLY_WARNING=1
-TICKET="${TICKET:-$(dirname "$0")/../repos/eez-rollup0/target/debug/examples/hoprd_ticket}"
-ANNOUNCE="${ANNOUNCE:-$(dirname "$0")/../repos/eez-rollup0/target/debug/examples/hoprd_announce}"
+TICKET="${TICKET:-$(dirname "$0")/../vendor/eez-rollup0/target/debug/examples/hoprd_ticket}"
+ANNOUNCE="${ANNOUNCE:-$(dirname "$0")/../vendor/eez-rollup0/target/debug/examples/hoprd_announce}"
 
 HELLO=0x00000000000000000000000000000000000ee001
 CHANNELS=0x00000000000000000000000000000000000ee002

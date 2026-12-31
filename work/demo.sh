@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start or stop the whole demo: the Kurtosis devnet and the eez-demo traffic generator and dashboard.
 # Usage: bash work/demo.sh up|down|status
+# The devnet is built from vendor/eez-rollup0; EEZ_ROLLUP points to another checkout.
 #   up      removes any previous devnet, starts a fresh one from block 0, then the demo
 #   down    stops the demo and removes the devnet (nothing keeps running afterwards)
 #   status  prints what is running and where
@@ -8,7 +9,7 @@ set -euo pipefail
 
 WORK="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$WORK")"
-ROLLUP="$ROOT/repos/eez-rollup0"
+ROLLUP="${EEZ_ROLLUP:-$ROOT/vendor/eez-rollup0}"
 DEMO="$ROOT/tools/eez-demo"
 LOGS="$WORK/logs"
 RUN="$WORK/run"
