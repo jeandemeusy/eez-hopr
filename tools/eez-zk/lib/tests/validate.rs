@@ -25,7 +25,7 @@ fn input(number: u64) -> (Input, Value) {
 
 #[test]
 fn saved_blocks_are_valid() {
-    for number in [1, 98, 104, 105, 326] {
+    for number in [1, 128, 133, 158, 163, 170] {
         let (input, header) = input(number);
         let values = validate(input).unwrap();
         let reported =
@@ -43,7 +43,7 @@ fn saved_blocks_are_valid() {
 /// changes nothing. Altering any other node must make the block invalid.
 #[test]
 fn a_tampered_state_node_never_changes_the_result() {
-    let (valid, header) = input(105);
+    let (valid, header) = input(158);
     let expected = validate(valid.clone()).unwrap();
     let root: B256 = serde_json::from_value(header["parentStateRoot"].clone()).unwrap();
     for index in 0..valid.witness.state.len() {
@@ -62,7 +62,7 @@ fn a_tampered_state_node_never_changes_the_result() {
 
 #[test]
 fn native_system_transactions_are_refused() {
-    let (mut input, _) = input(98);
+    let (mut input, _) = input(128);
     let mut block: Block = alloy_rlp::decode_exact(&input.block_rlp).unwrap();
     block.body.transactions.push(
         SystemTransaction {
@@ -119,7 +119,7 @@ fn accept_with_a_matching_header(mut input: Input) -> Option<PublicValues> {
 /// fail instead of making the block unprovable.
 #[test]
 fn a_withheld_state_node_cannot_fail_a_native_call() {
-    let (valid, _) = input(105);
+    let (valid, _) = input(158);
     let expected = validate(valid.clone()).unwrap();
     for index in 0..valid.witness.state.len() {
         let mut input = valid.clone();

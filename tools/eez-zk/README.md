@@ -28,7 +28,7 @@ A withheld state node now aborts validation (fixed in `eez-prover-evm` and `eez-
 - `.cargo/config.toml`: skips the C build of `zstd-sys` for the guest
 - `fixtures`: devnet blocks with their witnesses
 
-The workspace builds against `../../repos/eez-rollup0`.
+The workspace builds against the `vendor/eez-rollup0` submodule. Cargo does not look for packages inside git submodules, so the prover crate in its `provers` submodule cannot be a git dependency.
 
 ## Usage
 
@@ -37,11 +37,11 @@ Needs the SP1 toolchain (`cargo prove` in `~/.sp1/bin`) and `protoc` (on the `PA
 ```sh
 export PATH="$HOME/.sp1/bin:$PATH"
 cargo build --release -p eez-zk
-./target/release/eez-zk execute --block 98            # cycle count, no proof
-./target/release/eez-zk execute --block 98 --offline  # from the fixtures
-./target/release/eez-zk execute --block 98 --tamper   # the guest must reject this
-./target/release/eez-zk prove --block 98              # core proof on the CPU
+./target/release/eez-zk execute --block 158            # cycle count, no proof
+./target/release/eez-zk execute --block 158 --offline  # from the fixtures
+./target/release/eez-zk execute --block 158 --tamper   # the guest must reject this
+./target/release/eez-zk prove --block 158              # core proof on the CPU
 cargo test --release -p eez-zk-lib
 ```
 
-A core proof of block 98 (858k cycles) took 50 s on a 12 core Apple Silicon machine, with a peak memory footprint of 31 GB.
+A core proof of a devnet block with a native call (858k cycles) took 50 s on a 12 core Apple Silicon machine, with a peak memory footprint of 31 GB.
