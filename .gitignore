@@ -6,3 +6,7 @@ tools/eez-zk/target/
 tools/eez-zk/**/target/
 tools/eez-demo/target/
 work/run/
+# Local only: blocker history, run logs, screenshots and the demo's runtime store
+LOG.md
+work/logs/
+.DS_Store
