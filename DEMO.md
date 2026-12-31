@@ -61,7 +61,7 @@ All local, nothing pushed:
 
 ## What the demo shows
 
-Open <http://127.0.0.1:8090>.
+Open <http://127.0.0.1:8090>. [DEMO-UI.md](DEMO-UI.md) walks through every part of the UI.
 
 ### The overview
 
