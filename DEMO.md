@@ -52,10 +52,8 @@ The rollup node serves `hopr_*` JSON-RPC methods: chain info, balances, channels
 
 ### Where the code is
 
-All local, nothing pushed:
-
-- `repos/eez-rollup0.worktrees/hopr-rpc`, branch `eez/hopr-api`: native modules, genesis, `hopr_*` API. The main checkout `repos/eez-rollup0` (branch `eez/hopr-predeploys`) is at the same commit and is what the devnet is built from.
-- `../blokli-client.worktrees/eez-rpc-backend`, branch `eez/rpc-backend`: the `EezClient` backend.
+- `vendor/eez-rollup0`: submodule, the fork `jeandemeusy/eez-rollup0`, branch `eez/hopr-api`: native modules, genesis, `hopr_*` API. Its `provers` submodule is the fork `jeandemeusy/provers`, branch `eez/native`.
+- `hoprnet/blokli-client`, branch `eez/rpc-backend`: the `EezClient` backend, which the demo pins by commit.
 - `tools/eez-demo`: the demo. `work/demo.sh`: starts and stops everything.
 - Also built along the way: `tools/eez-verify`, a light client that verifies the chain from a beacon checkpoint down to the native storage, and `tools/eez-zk`, the same stateless validation as an SP1 zero-knowledge proof.
 
@@ -99,7 +97,7 @@ The search box takes a name, address, key id, packet key, channel id, packet id 
 
 - Docker running, with at least 16 GB of memory assigned.
 - `kurtosis` and `cargo` on the `PATH`.
-- This workspace layout: `repos/eez-rollup0` (the devnet is built from it), `repos/eez-rollup0.worktrees/hopr-rpc` and the `blokli-client.worktrees/eez-rpc-backend` worktree next to the workspace, as the demo builds against both.
+- The repository cloned with `--recurse-submodules`: the devnet is built from `vendor/eez-rollup0`. The demo fetches blokli-client and the eez-rollup0 crates by pinned commit when it builds.
 
 ### Start
 

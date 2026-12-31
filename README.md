@@ -1,19 +1,25 @@
 # eez: HOPR on an EEZ L2 (prototype)
 
-Prototype of running HOPR's contracts and a blokli-like API on an EEZ synchronous rollup. Every blocker met on the way, and how it was resolved, was recorded while building it.
+Prototype of running HOPR's payment channels, proof of relay and announcements as native state on an EEZ synchronous rollup, with a verified API in the rollup node instead of an indexer. [DEMO.md](DEMO.md) explains the setup and how to run the demo, [DEMO-UI.md](DEMO-UI.md) the demo's UI.
+
+```sh
+git clone --recurse-submodules https://github.com/jeandemeusy/eez-hopr.git
+```
 
 ## Layout
 
-- `repos/eez-core-protocol`: EEZ L1/L2 protocol contracts (clone of eez-association/eez-core-protocol).
-- `repos/eez-rollup0`: EEZ rollup node, composer, follower, proof signer (clone of eez-association/eez-rollup0).
-- `repos/blokli`: clone of hoprnet/blokli, branch `eez/step0`, local only.
-- `work/`: our own tools and configuration. `work/.env` holds the test-only deployer key (never commit it).
+- `vendor/eez-rollup0`: submodule, the fork `jeandemeusy/eez-rollup0` (branch `eez/hopr-api`) with the native HOPR modules, the genesis entries and the `hopr_*` API. Its `provers` submodule points to `jeandemeusy/provers` (branch `eez/native`), where the proof signer runs the same native code. The devnet is built from it, and `tools/eez-zk` builds against it.
+- `tools/eez-demo`: traffic generator, live dashboard and explorer. It reads the chain through the `EezClient` backend of blokli-client (`hoprnet/blokli-client`, branch `eez/rpc-backend`), pinned by commit.
+- `tools/eez-verify`: light client that verifies native state from an L1 beacon checkpoint down to the storage slots.
+- `tools/eez-zk`: the stateless block validation as an SP1 zero-knowledge proof.
+- `work/`: devnet configuration and scripts. `work/demo.sh` starts and stops the devnet and the demo.
 
-## Steps
+## Stages
 
-- Step 0: deploy HOPR's existing Solidity contracts unchanged on the public EEZ-X testnet L2 and point a bloklid at it.
-- Step 1: a native hello world (logic in the node instead of a contract).
-- Later: native payment channels and proof of relay, verifiable API data, iroh, shielding.
+- Step 0: HOPR's existing Solidity contracts, unchanged, on an EEZ L2.
+- Steps 1 and 2: native hello world, then native HOPR token, payment channels and announcements.
+- Step 3a: verifying native state from L1 with a light client. Step 3b: proving block execution with SP1.
+- The `hopr_*` API in the rollup node, blokli-client reading it with every value verified, and the demo.
 
 ## Public EEZ-X testnet
 
